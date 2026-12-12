@@ -155,6 +155,7 @@ import openingStockMasterReducer from "./openingStockMasterSlice";
 import purchaseGrnMasterReducer from "./purchaseGrnMasterSlice";
 import truckTripReducer from "./truckTripSlice";
 import fuelEntryReducer from "./fuelEntrySlice";
+import truckServiceReducer from "./truckServiceSlice";
 import purchaseInvoiceMasterReducer from "./purchaseInvoiceMasterSlice";
 import purchaseInvoiceConversationReducer from "./purchaseInvoiceConversationSlice";
 import documentConversationReducer from "./documentConversationSlice";
@@ -324,6 +325,7 @@ purchaseOrderMaster: purchaseOrderMasterReducer,
     purchaseGrnMaster: purchaseGrnMasterReducer,
     truckTrip: truckTripReducer,
     fuelEntry: fuelEntryReducer,
+    truckService: truckServiceReducer,
     purchaseInvoiceMaster: purchaseInvoiceMasterReducer,
     purchaseInvoiceConversation: purchaseInvoiceConversationReducer,
     documentConversation: documentConversationReducer,

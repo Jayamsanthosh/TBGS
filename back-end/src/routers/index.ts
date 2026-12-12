@@ -173,6 +173,7 @@ import DocumentConversationRouter from "./documentConversation.routers";
 import BatchMasterRouter from "./batchMaster.routers";
 import TruckTripRouter from "./truckTrip.routers";
 import FuelEntryRouter from "./fuelEntry.routers";
+import TruckServiceRouter from "./truckService.routers";
 
 const Router = express.Router()
 
@@ -404,6 +405,7 @@ Router.use("/document-conversation", authenticate, DocumentConversationRouter);
 Router.use("/batch-master", authenticate, BatchMasterRouter);
 Router.use("/truck-trip-log", authenticate, checkPermission("/truck-trip-log"), TruckTripRouter);
 Router.use("/fuel", authenticate, checkPermission("/fuel"), FuelEntryRouter);
+Router.use("/truck-service", authenticate, checkPermission("/truck-service"), TruckServiceRouter);
 
 // NOTE: mounted WITHOUT checkPermission for now - the Approval Stage Master has
 // no TBL_LINKS_AND_PAGES / role-mapping entry yet (menu placement TBD).
