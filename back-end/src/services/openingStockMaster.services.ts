@@ -1,6 +1,7 @@
 import sql from "mssql";
 import { getPool } from "../config/db";
 import { parseSprocResult, pickResultRow } from "../utils/sprocResult";
+import { deleteDocumentConversationsByRefService } from "./documentConversation.services";
 
 export interface OpeningStockDtl {
   OPENING_STOCK_DTL_ID?: number;
@@ -516,6 +517,11 @@ export const deleteOpeningStockHdrService = async (
       .execute("VInventory.DELETE_OPENING_STOCK_HDR");
 
     const msg = parseSprocResult(pickResultRow(result), "Failed to delete opening stock");
+
+    /* The thread goes with the document, so no reply is left pointing at an
+       opening stock record that no longer exists. */
+    await deleteDocumentConversationsByRefService("opening-stock", refNo);
+
     return { message: msg.message || "Data Deleted Successfully" };
   } catch (error) {
     console.error("DELETE_OPENING_STOCK_HDR SP error:", error);

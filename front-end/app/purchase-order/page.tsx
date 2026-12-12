@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useMemo, useEffect, useRef } from "react";
-import { Plus, Search, Pencil, Trash2, Loader2, FileText, Send, Eye, Download } from "lucide-react";
+import { Plus, Search, Pencil, Trash2, Loader2, FileText, Send, Eye, Download, MessageSquare } from "lucide-react";
 import PurchaseOrderReview from "./purchase-order-review";
 import WizardShell from "@/components/wizard/WizardShell";
 import WizardSection from "@/components/wizard/WizardSection";
@@ -12,6 +12,8 @@ import AttachmentsPanel, { type PendingAttachment } from "@/components/Attachmen
 import { DMS_LINK_ID } from "@/lib/dmsSlice";
 import AdditionalChargesPanel from "./additional-charges-panel";
 import { useLinkPagesId } from "@/hooks/useLinkPagesId";
+import DocumentConversationView from "@/components/DocumentConversationView";
+import DocumentConversationDialog from "@/components/DocumentConversationDialog";
 import {
   HDR_STEP,
   DTL_STEP,
@@ -61,6 +63,7 @@ const PAGE_SIZES = [10, 25, 50, "ALL"] as const;
 const PURCHASE_ORDER_TAB = "purchase-order";
 const DOCUMENTS_TAB = "documents";
 const CHARGES_TAB = "additional-charges";
+const CONVERSATION_TAB = "conversation";
 
 /* Status Entry is owned by the workflow, not the user: CF (Pending for
    Submitted) until the order is submitted, then CL (Submitted). */
@@ -259,6 +262,7 @@ export default function PurchaseOrderPage() {
   const [previewLines, setPreviewLines] = useState<any[]>([]);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [activeTab, setActiveTab] = useState(PURCHASE_ORDER_TAB);
+  const [conversationFor, setConversationFor] = useState<{ no: string; statusEntry?: string } | null>(null);
   /* Charges are only staged while an Add dialog is open; once the header exists
      the tab reads them straight from the API instead. */
   const [stagedCharges, setStagedCharges] = useState<any[]>([]);
@@ -1558,6 +1562,16 @@ export default function PurchaseOrderPage() {
                   <tr key={item.id || idx} className="border-b hover:bg-muted/30 transition-colors">
                     <td className="p-3 flex gap-1">
                       <button onClick={() => openEdit(item)} className="p-1.5 rounded hover:bg-muted transition-colors"><Pencil className="w-4 h-4 text-muted-foreground" /></button>
+                      {refNo && (
+                        <button
+                          onClick={() => setConversationFor({ no: refNo, statusEntry: item.statusEntry ?? item.STATUS_ENTRY })}
+                          title={`Conversation for ${refNo}`}
+                          aria-label={`Conversation for ${refNo}`}
+                          className="p-1.5 rounded hover:bg-muted transition-colors"
+                        >
+                          <MessageSquare className="w-4 h-4 text-muted-foreground" />
+                        </button>
+                      )}
                       {isAdmin && <button onClick={() => setDeleteId(refNo)} className="p-1.5 rounded hover:bg-destructive/10 transition-colors"><Trash2 className="w-4 h-4 text-destructive" /></button>}
                       {isSubmitted && (
                         <>
@@ -1701,6 +1715,7 @@ export default function PurchaseOrderPage() {
               )}
             </TabsTrigger>
             <TabsTrigger value={CHARGES_TAB}>Additional Charges</TabsTrigger>
+            <TabsTrigger value={CONVERSATION_TAB}>Conversation</TabsTrigger>
           </TabsList>
         </div>
 
@@ -1981,8 +1996,27 @@ export default function PurchaseOrderPage() {
             />
           </div>
         </TabsContent>
+
+        <TabsContent value={CONVERSATION_TAB} className="mt-0">
+          <DocumentConversationView
+            module="purchase-order"
+            refNo={currentPoNo}
+            statusEntry={form.STATUS_ENTRY}
+            documentLabel="Purchase Order"
+            className="h-[65vh]"
+          />
+        </TabsContent>
       </Tabs>
     </WizardShell>
+
+      <DocumentConversationDialog
+        open={!!conversationFor}
+        onOpenChange={(v) => { if (!v) setConversationFor(null); }}
+        module="purchase-order"
+        refNo={conversationFor?.no ?? ""}
+        statusEntry={conversationFor?.statusEntry}
+        documentLabel="Purchase Order"
+      />
 
       <AlertDialog open={!!deleteId} onOpenChange={(open) => !open && setDeleteId(null)}>
         <AlertDialogContent>

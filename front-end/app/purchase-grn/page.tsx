@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useMemo, useEffect, useCallback, useRef } from "react";
-import { Plus, Search, Pencil, Trash2, Download, Eye, Loader2, FileText, Send } from "lucide-react";
+import { Plus, Search, Pencil, Trash2, Download, Eye, Loader2, FileText, Send, MessageSquare } from "lucide-react";
 import PurchaseGrnReview from "./purchase-grn-review";
 import BatchTab from "@/components/BatchTab";
 import WizardShell from "@/components/wizard/WizardShell";
@@ -41,6 +41,8 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { createPurchaseGrnPdf, purchaseGrnPdfFileName } from "@/lib/purchaseGrnPdf";
 import { useToast, DEFAULT_TOAST_DURATION } from "@/hooks/use-toast";
 import { useLinkPagesId } from "@/hooks/useLinkPagesId";
+import DocumentConversationView from "@/components/DocumentConversationView";
+import DocumentConversationDialog from "@/components/DocumentConversationDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -78,6 +80,18 @@ const fmtDate = (d: any) => {
   const mm = String(date.getMonth() + 1).padStart(2, "0");
   const dd = String(date.getDate()).padStart(2, "0");
   return `${date.getFullYear()}-${mm}-${dd}`;
+};
+
+/* Driver phone entry: the field keeps the Tanzanian +255 prefix and is capped
+   at the nine subscriber digits, so a typed 0712345678 and a pasted
+   +255 712 345 678 both end up as +255XXXXXXXXX. Grouping spaces are added on
+   blur by formatTanzaniaPhone. */
+const normaliseDriverPhone = (value: any): string => {
+  let digits = String(value ?? "").replace(/\D/g, "");
+  if (digits.startsWith("255")) digits = digits.slice(3);
+  else if (digits.startsWith("0")) digits = digits.slice(1);
+  digits = digits.slice(0, 9);
+  return digits ? `+255${digits}` : "";
 };
 
 export default function PurchaseGrnPage() {
@@ -127,6 +141,18 @@ export default function PurchaseGrnPage() {
   const [pdfName, setPdfName] = useState("purchase-grn.pdf");
   const pdfDocRef = useRef<any>(null);
   const [submittingRef, setSubmittingRef] = useState<string | null>(null);
+  const [conversationFor, setConversationFor] = useState<{ no: string; statusEntry?: string } | null>(null);
+
+  const currentGrnNo = editing
+    ? String(editing.grnNo ?? editing.PURCHASE_GRN_REF_NO ?? "")
+    : String(form.PURCHASE_GRN_REF_NO ?? "");
+
+  /* A submitted GRN is a closed stock movement: its batches become view-only.
+     The form value is authoritative once the header has loaded; the grid row is
+     the fallback while it is still loading. */
+  const grnSubmitted = [form.STATUS_ENTRY, editing?.STATUS_ENTRY].some(
+    (v) => String(v ?? "").trim().toUpperCase() === "CL"
+  );
 
   /* Block creating a new GRN until the current one has been submitted. */
   const pendingEntry = useMemo(() => findPendingEntry(Array.isArray(items) ? items : []), [items]);
@@ -726,7 +752,13 @@ export default function PurchaseGrnPage() {
         VEHICLE_ID: toStr(hdr.VEHICLE_ID),
         VEHICLE_NAME: hdr.VEHICLE_NAME || "",
         DRIVER_NAME: hdr.DRIVER_NAME || "",
-        DRIVER_PHONE_NUMBER: hdr.DRIVER_PHONE_NUMBER || "",
+        /* Existing rows may hold the number with or without the +255 prefix;
+           show it in the same grouped form the field produces. A value that is
+           not a valid number is left as-is so it can be corrected or cleared. */
+        DRIVER_PHONE_NUMBER:
+          hdr.DRIVER_PHONE_NUMBER && validateTanzaniaPhone(String(hdr.DRIVER_PHONE_NUMBER))
+            ? formatTanzaniaPhone(String(hdr.DRIVER_PHONE_NUMBER))
+            : hdr.DRIVER_PHONE_NUMBER || "",
         SEAL_NUMBER: hdr.SEAL_NUMBER || "",
         CURRENCY_ID: toStr(hdr.CURRENCY_ID),
         EXCHANGE_RATE: toStr(hdr.EXCHANGE_RATE ?? ""),
@@ -828,6 +860,9 @@ export default function PurchaseGrnPage() {
       push(HDR_STEP, "Exchange Rate is required and must be greater than 0");
     }
     if (!form.STATUS_ID) push(HDR_STEP, "Status is required");
+    if (form.DRIVER_PHONE_NUMBER && !validateTanzaniaPhone(String(form.DRIVER_PHONE_NUMBER))) {
+      push(HDR_STEP, "Driver Phone Number must be a Tanzania mobile number (e.g. +255 712 345 678)");
+    }
 
     const meaningful = (r: any) => r.PRODUCT_ID || r.MAIN_CATEGORY_ID;
 
@@ -955,7 +990,11 @@ export default function PurchaseGrnPage() {
         VEHICLE_ID: toNum(form.VEHICLE_ID),
         VEHICLE_NAME: form.VEHICLE_NAME?.trim() || null,
         DRIVER_NAME: form.DRIVER_NAME?.trim() || null,
-        DRIVER_PHONE_NUMBER: form.DRIVER_PHONE_NUMBER?.trim() || null,
+        /* A valid number is stored in the grouped +255 form so it prints the
+           same way on the PDF; an empty field stays null. */
+        DRIVER_PHONE_NUMBER: form.DRIVER_PHONE_NUMBER
+          ? formatTanzaniaPhone(String(form.DRIVER_PHONE_NUMBER)) || null
+          : null,
         SEAL_NUMBER: form.SEAL_NUMBER?.trim() || null,
         CURRENCY_ID: toNum(form.CURRENCY_ID),
         EXCHANGE_RATE: headerRate,
@@ -1232,43 +1271,38 @@ export default function PurchaseGrnPage() {
             inputMode={key === "DRIVER_PHONE_NUMBER" ? "numeric" : type === "number" ? "numeric" : "text"}
             min={type === "number" ? "0" : undefined}
             step={type === "number" ? "any" : undefined}
-            maxLength={key === "DRIVER_PHONE_NUMBER" ? 12 : maxLength}
+            /* +255 + nine subscriber digits is 13 characters while typing, and
+               the grouped display ("+255 71 234 5678") is 16. The old limit of
+               12 was one short even for the plain form, so the last digit was
+               blocked and a complete number then failed validation on blur. */
+            maxLength={key === "DRIVER_PHONE_NUMBER" ? 16 : maxLength}
             value={form[key] ?? ""}
             onChange={(e) => {
               if (key === "DRIVER_PHONE_NUMBER") {
-                const raw = e.target.value.replace(/\D/g, "");
-                if (raw === "") {
-                  updateForm(key, "");
-                  return;
-                }
-                let num = raw;
-                if (num.startsWith("255")) {
-                  num = num.substring(3);
-                }
-                if (num.length > 9) num = num.substring(0, 9);
-                updateForm(key, "+255" + num);
+                updateForm(key, normaliseDriverPhone(e.target.value));
                 return;
               }
               set(e.target.value);
             }}
             onBlur={() => {
-              if (formatter && key === "DRIVER_PHONE_NUMBER") {
-                const v = form[key] || "";
-                if (v && v !== "+255") {
-                  if (!validateTanzaniaPhone(v)) {
-                    toast({
-                      variant: "destructive",
-                      title: "Invalid Driver Phone Number",
-                      description: "Driver Phone Number must be in Tanzania format (e.g., +255XXXXXXXXX)",
-                      duration: DEFAULT_TOAST_DURATION,
-                    });
-                    return;
-                  }
-                  updateForm(key, formatter(v));
-                } else if (v === "+255") {
-                  updateForm(key, "");
-                }
+              if (key !== "DRIVER_PHONE_NUMBER" || !formatter) return;
+              const v = String(form[key] ?? "");
+              /* An empty field, or just the untouched prefix, is not an error -
+                 the driver phone is optional. */
+              if (!v || v === "+255") {
+                if (v) updateForm(key, "");
+                return;
               }
+              if (!validateTanzaniaPhone(v)) {
+                toast({
+                  variant: "destructive",
+                  title: "Invalid Driver Phone Number",
+                  description: "Driver Phone Number must be a Tanzania mobile number (e.g. +255 712 345 678)",
+                  duration: DEFAULT_TOAST_DURATION,
+                });
+                return;
+              }
+              updateForm(key, formatter(v));
             }}
             placeholder={placeholder}
             className={`h-9 text-xs ${fieldBorderClass}`}
@@ -1532,6 +1566,15 @@ export default function PurchaseGrnPage() {
      line is addressed by its detail id, a line that is not stored yet by its
      row key - the line number moves when a line above is removed. */
   const openBatchTab = (row?: any) => {
+    if (grnSubmitted) {
+      toast({
+        title: "Purchase GRN is already submitted",
+        description: "Batches cannot be changed after submission.",
+        variant: "destructive",
+        duration: DEFAULT_TOAST_DURATION,
+      });
+      return;
+    }
     const dtlId = row?.PURCHASE_GRN_DTL_ID ?? row?.key;
     if (dtlId == null) return;
     setBatchDialogRequest({ dtlId: String(dtlId), nonce: Date.now() });
@@ -1619,6 +1662,16 @@ export default function PurchaseGrnPage() {
                   <tr key={item.id || idx} className="border-b hover:bg-muted/30 transition-colors">
                     <td className="p-3 flex gap-2">
                       <button onClick={() => openEdit(item)} className="p-1.5 rounded hover:bg-muted transition-colors"><Pencil className="w-4 h-4 text-muted-foreground" /></button>
+                      {refNo && (
+                        <button
+                          onClick={() => setConversationFor({ no: refNo, statusEntry: item.statusEntry ?? item.STATUS_ENTRY })}
+                          title={`Conversation for ${refNo}`}
+                          aria-label={`Conversation for ${refNo}`}
+                          className="p-1.5 rounded hover:bg-muted transition-colors"
+                        >
+                          <MessageSquare className="w-4 h-4 text-muted-foreground" />
+                        </button>
+                      )}
                       {isAdmin && <button onClick={() => setDeleteId(refNo)} className="p-1.5 rounded hover:bg-destructive/10 transition-colors"><Trash2 className="w-4 h-4 text-destructive" /></button>}
                       {!isEntrySubmitted(item) && (
                         <button
@@ -1757,8 +1810,22 @@ export default function PurchaseGrnPage() {
                 documentLabel="Purchase GRN"
                 onBatchesChange={syncBatchQty}
                 openFor={batchDialogRequest}
+                locked={grnSubmitted}
                 pendingBatches={editing ? undefined : pendingBatches}
                 onPendingBatchesChange={editing ? undefined : setPendingBatches}
+              />
+            ),
+          },
+          {
+            key: "conversation",
+            label: "Conversation",
+            content: (
+              <DocumentConversationView
+                module="purchase-grn"
+                refNo={currentGrnNo}
+                statusEntry={form.STATUS_ENTRY}
+                documentLabel="Purchase GRN"
+                className="h-[65vh]"
               />
             ),
           },
@@ -1792,7 +1859,7 @@ export default function PurchaseGrnPage() {
           </div>
           <div className="grid grid-cols-2 gap-4">
             {renderField("DRIVER_NAME", "Driver Name", "text", undefined, false, "Driver name", false, undefined, undefined, 100)}
-            {renderField("DRIVER_PHONE_NUMBER", "Driver Phone", "text", undefined, false, "+255 7XX XXX XXX", false, undefined, undefined, 12, formatTanzaniaPhone)}
+            {renderField("DRIVER_PHONE_NUMBER", "Driver Phone", "text", undefined, false, "+255 7XX XXX XXX", false, undefined, undefined, 16, formatTanzaniaPhone)}
           </div>
           <div className="grid grid-cols-2 gap-4">
             {renderField("SEAL_NUMBER", "Seal Number", "text", undefined, false, "Container seal number", false, undefined, undefined, 50)}
@@ -1889,6 +1956,15 @@ export default function PurchaseGrnPage() {
           />
         </WizardSection>
       </WizardShell>
+
+      <DocumentConversationDialog
+        open={!!conversationFor}
+        onOpenChange={(v) => { if (!v) setConversationFor(null); }}
+        module="purchase-grn"
+        refNo={conversationFor?.no ?? ""}
+        statusEntry={conversationFor?.statusEntry}
+        documentLabel="Purchase GRN"
+      />
 
       <AlertDialog open={!!deleteId} onOpenChange={(open) => !open && setDeleteId(null)}>
         <AlertDialogContent>

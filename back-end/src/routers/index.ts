@@ -169,7 +169,9 @@ import PurchaseOrderMasterRouter from "./purchaseOrderMaster.routers";
 import OpeningStockMasterRouter from "./openingStockMaster.routers";
 import PurchaseGrnMasterRouter from "./purchaseGrnMaster.routers";
 import PurchaseInvoiceMasterRouter from "./purchaseInvoiceMaster.routers";
+import DocumentConversationRouter from "./documentConversation.routers";
 import BatchMasterRouter from "./batchMaster.routers";
+import TruckTripRouter from "./truckTrip.routers";
 
 const Router = express.Router()
 
@@ -388,11 +390,18 @@ Router.use("/purchase-grn", authenticate, PurchaseGrnMasterRouter);
 // the role mapping is verified in the target environment.
 Router.use("/purchase-invoice", authenticate, PurchaseInvoiceMasterRouter);
 
+// Shared conversation for the document entry screens (Purchase Request, Purchase
+// Order, Purchase GRN, Opening Stock). The page is identified by the module key
+// in the URL and its LINK_ID is resolved server-side, so only `authenticate` is
+// needed here; the same permission stance as the purchase routers above.
+Router.use("/document-conversation", authenticate, DocumentConversationRouter);
+
 // NOTE: mounted WITHOUT checkPermission - the Batch Master is a shared child
 // table of the inventory documents (Purchase GRN / Opening Stock) with no
 // TBL_LINKS_AND_PAGES entry of its own. Re-enable checkPermission("/batch-master")
 // once a Link record is seeded.
 Router.use("/batch-master", authenticate, BatchMasterRouter);
+Router.use("/truck-trip-log", authenticate, checkPermission("/truck-trip-log"), TruckTripRouter);
 
 // NOTE: mounted WITHOUT checkPermission for now - the Approval Stage Master has
 // no TBL_LINKS_AND_PAGES / role-mapping entry yet (menu placement TBD).

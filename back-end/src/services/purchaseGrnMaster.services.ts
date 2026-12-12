@@ -1,6 +1,7 @@
 import sql from "mssql";
 import { getPool } from "../config/db";
 import { parseSprocResult, pickResultRow } from "../utils/sprocResult";
+import { deleteDocumentConversationsByRefService } from "./documentConversation.services";
 
 export interface PurchaseGrnDtl {
   key?: string;
@@ -867,6 +868,10 @@ export const deletePurchaseGrnHdrService = async (
         `DELETE FROM [VInventory].[TBL_BATCH_MASTER] WHERE BATCH_SOURCE_REF_NO = @BATCH_SOURCE_REF_NO`
       );
 
+    /* The thread goes with the GRN, so no reply is left pointing at a document
+       that no longer exists. */
+    await deleteDocumentConversationsByRefService("purchase-grn", refNo);
+
     return { message: msg.message };
   } catch (error) {
     console.error("DELETE_PURCHASE_GRN_HDR SP error:", error);
@@ -875,14 +880,17 @@ export const deletePurchaseGrnHdrService = async (
 };
 
 /* -------------------------------------------------------------- submit */
-/* Locks a saved GRN: STATUS_ENTRY moves CF -> CL, which is the value the
-   entry screens treat as submitted. Nothing else on the header is touched, so
-   the audit trail written by the save proc is preserved. Re-submitting reports
-   0 changes rather than failing. */
+/* Locks a saved GRN: the workflow status moves to Pending for Approval and
+   STATUS_ENTRY moves CF -> CL, which is the value the entry screens treat as
+   submitted. Only the status columns and the modified audit are written, so
+   the rest of the header survives. Re-submitting reports 0 changes rather
+   than failing, and an already submitted row that somehow still says Draft is
+   repaired instead of being left inconsistent. A row that has already moved
+   past Pending (approved / rejected / closed) is never downgraded. */
 export const submitPurchaseGrnService = async (
   refNo: string,
-  _user = "Admin",
-  _macAddress = "WEB"
+  user = "Admin",
+  macAddress = "WEB"
 ) => {
   const pool = getPool();
   if (!pool) throw new Error("Database not connected");
@@ -899,6 +907,7 @@ export const submitPurchaseGrnService = async (
       .input("PURCHASE_GRN_REF_NO", sql.VarChar(50), refNo)
       .query(
         `SELECT
+            H.STATUS_ID,
             H.STATUS_ENTRY,
             (SELECT COUNT(1)
              FROM [VInventory].[TBL_PURCHASE_GRN_DTL] D
@@ -912,33 +921,73 @@ export const submitPurchaseGrnService = async (
       throw badRequest(`Purchase GRN ${refNo} does not exist.`, 404);
     }
 
-    if (String(row.STATUS_ENTRY || "").trim().toUpperCase() === "CL") {
-      return { message: `Purchase GRN ${refNo} was already submitted`, changed: 0 };
+    /* Submitting is the same transition as Purchase Invoice: the workflow
+       status moves to Pending for Approval and STATUS_ENTRY is locked to CL.
+       Doing only the entry flag left the grid's Status column reading "Draft"
+       for a document that was already submitted. */
+    const statuses = await pool
+      .request()
+      .query(
+        `SELECT
+            MAX(CASE WHEN UPPER(LTRIM(RTRIM(STATUS_CODE))) = 'PENDING_APPROVAL' THEN STATUS_ID END) AS PENDING_STATUS_ID,
+            MAX(CASE WHEN UPPER(LTRIM(RTRIM(STATUS_CODE))) = 'DRAFT' THEN STATUS_ID END) AS DRAFT_STATUS_ID
+         FROM [VMaster].[TBL_STATUS_MASTER]`
+      );
+    const pendingStatusId = Number(statuses.recordset?.[0]?.PENDING_STATUS_ID);
+    const draftStatusId = Number(statuses.recordset?.[0]?.DRAFT_STATUS_ID) || null;
+    if (!pendingStatusId) {
+      throw new Error("Pending for Approval status is not configured");
     }
 
-    if (Number(row.LINE_COUNT ?? 0) < 1) {
+    const alreadySubmitted =
+      String(row.STATUS_ENTRY || "").trim().toUpperCase() === "CL";
+    const currentStatusId = Number(row.STATUS_ID ?? 0);
+
+    if (alreadySubmitted) {
+      /* Only a Draft (or unset) status is repaired. Anything beyond Pending
+         belongs to the approval flow and must not be pulled back. */
+      const isDraft = currentStatusId === 0 || currentStatusId === draftStatusId;
+      if (!isDraft) {
+        return { message: `Purchase GRN ${refNo} was already submitted`, changed: 0 };
+      }
+    } else if (Number(row.LINE_COUNT ?? 0) < 1) {
       throw badRequest(
         `Purchase GRN ${refNo} cannot be submitted until it has at least one GRN line.`
       );
     }
 
+    /* The second and third WHERE clauses catch an already-locked GRN whose
+       workflow status is still Draft, so a legacy row is repaired instead of
+       left inconsistent. */
     const result = await pool
       .request()
       .input("PURCHASE_GRN_REF_NO", sql.VarChar(50), refNo)
+      .input("STATUS_ID", sql.Int, pendingStatusId)
+      .input("DRAFT_STATUS_ID", sql.Int, draftStatusId)
+      .input("USER", sql.VarChar(50), user || "Admin")
+      .input("MAC_ADDRESS", sql.VarChar(50), macAddress || "WEB")
       .query(
         `UPDATE [VInventory].[TBL_PURCHASE_GRN_HDR]
-         SET STATUS_ENTRY = 'CL'
+         SET STATUS_ID = @STATUS_ID,
+             STATUS_ENTRY = 'CL',
+             MODIFIED_BY = @USER,
+             MODIFIED_DATE = GETDATE(),
+             MODIFIED_MAC_ADDRESS = @MAC_ADDRESS
          WHERE PURCHASE_GRN_REF_NO = @PURCHASE_GRN_REF_NO
-           AND UPPER(ISNULL(LTRIM(RTRIM(STATUS_ENTRY)), '')) <> 'CL'`
+           AND (UPPER(ISNULL(LTRIM(RTRIM(STATUS_ENTRY)), '')) <> 'CL'
+                OR ISNULL(STATUS_ID, 0) = 0
+                OR STATUS_ID = @DRAFT_STATUS_ID)`
       );
 
     const changed = Number(result.rowsAffected?.[0] ?? 0);
     return {
-      message:
-        changed > 0
-          ? `Purchase GRN ${refNo} submitted successfully`
-          : `Purchase GRN ${refNo} was already submitted`,
+      message: alreadySubmitted
+        ? `Purchase GRN ${refNo} was already submitted`
+        : `Purchase GRN ${refNo} submitted successfully`,
       changed,
+      statusId: pendingStatusId,
+      statusEntry: "CL",
+      statusName: "Pending for Approval",
     };
   } catch (error) {
     console.error("SUBMIT_PURCHASE_GRN error:", error);

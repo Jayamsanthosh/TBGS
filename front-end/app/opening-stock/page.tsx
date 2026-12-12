@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useMemo, useEffect } from "react";
-import { Plus, Search, Pencil, Trash2, Send, Loader2 } from "lucide-react";
+import { Plus, Search, Pencil, Trash2, Send, Loader2, MessageSquare } from "lucide-react";
 import OpeningStockReview from "./opening-stock-review";
 import BatchTab from "@/components/BatchTab";
 import WizardShell from "@/components/wizard/WizardShell";
@@ -37,6 +37,8 @@ import { formatDate, clampNonNegative } from "@/lib/validation";
 import { DatePicker } from "@/components/ui/date-picker";
 import { useToast, DEFAULT_TOAST_DURATION } from "@/hooks/use-toast";
 import { useLinkPagesId } from "@/hooks/useLinkPagesId";
+import DocumentConversationView from "@/components/DocumentConversationView";
+import DocumentConversationDialog from "@/components/DocumentConversationDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -114,6 +116,17 @@ export default function OpeningStockPage() {
   const [saving, setSaving] = useState(false);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [submittingRef, setSubmittingRef] = useState<string | null>(null);
+  const [conversationFor, setConversationFor] = useState<{ no: string; statusEntry?: string } | null>(null);
+
+  const currentOpeningRefNo = editing
+    ? String(editing.openingStockNo ?? editing.OPENING_STOCK_REF_NO ?? "")
+    : String(form.OPENING_STOCK_REF_NO ?? "");
+
+  /* A submitted opening stock document is a closed stock movement: its batches
+     become view-only. */
+  const openingStockSubmitted = [form.STATUS_ENTRY, editing?.STATUS_ENTRY].some(
+    (v) => String(v ?? "").trim().toUpperCase() === "CL"
+  );
 
   /* Block creating a new opening stock document until the current one has been
      submitted. */
@@ -1017,6 +1030,16 @@ export default function OpeningStockPage() {
                   <tr key={item.id || idx} className="border-b hover:bg-muted/30 transition-colors">
                     <td className="p-3 flex gap-2">
                       <button onClick={() => openEdit(item)} className="p-1.5 rounded hover:bg-muted transition-colors"><Pencil className="w-4 h-4 text-muted-foreground" /></button>
+                      {refNo && (
+                        <button
+                          onClick={() => setConversationFor({ no: refNo, statusEntry: item.statusEntry ?? item.STATUS_ENTRY })}
+                          title={`Conversation for ${refNo}`}
+                          aria-label={`Conversation for ${refNo}`}
+                          className="p-1.5 rounded hover:bg-muted transition-colors"
+                        >
+                          <MessageSquare className="w-4 h-4 text-muted-foreground" />
+                        </button>
+                      )}
                       {isAdmin && <button onClick={() => setDeleteId(refNo)} className="p-1.5 rounded hover:bg-destructive/10 transition-colors"><Trash2 className="w-4 h-4 text-destructive" /></button>}
                       {!isEntrySubmitted(item) && (
                         <button
@@ -1131,6 +1154,20 @@ export default function OpeningStockPage() {
                 documentLabel="Opening Stock"
                 pendingBatches={editing ? undefined : pendingBatches}
                 onPendingBatchesChange={editing ? undefined : setPendingBatches}
+                locked={openingStockSubmitted}
+              />
+            ),
+          },
+          {
+            key: "conversation",
+            label: "Conversation",
+            content: (
+              <DocumentConversationView
+                module="opening-stock"
+                refNo={currentOpeningRefNo}
+                statusEntry={form.STATUS_ENTRY}
+                documentLabel="Opening Stock"
+                className="h-[65vh]"
               />
             ),
           },
@@ -1225,6 +1262,15 @@ export default function OpeningStockPage() {
           />
         </WizardSection>
       </WizardShell>
+
+      <DocumentConversationDialog
+        open={!!conversationFor}
+        onOpenChange={(v) => { if (!v) setConversationFor(null); }}
+        module="opening-stock"
+        refNo={conversationFor?.no ?? ""}
+        statusEntry={conversationFor?.statusEntry}
+        documentLabel="Opening Stock"
+      />
 
       <AlertDialog open={!!deleteId} onOpenChange={(open) => !open && setDeleteId(null)}>
         <AlertDialogContent>

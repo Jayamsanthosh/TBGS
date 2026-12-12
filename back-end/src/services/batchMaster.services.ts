@@ -29,6 +29,70 @@ const dateOrNull = (v: any): Date | null => (v ? new Date(v) : null);
 const numOrNull = (v: any): number | null =>
   v === undefined || v === null || v === "" || Number.isNaN(Number(v)) ? null : Number(v);
 
+/* A batch belongs to a stock movement whose document is either a Purchase GRN
+   or an Opening Stock record. Once that document is submitted (STATUS_ENTRY
+   CL) the quantities are final, so its batches must not be added, changed or
+   removed afterwards. The guard is enforced here, not only in the UI, because
+   the batch endpoints are reachable directly. */
+const SUBMITTED_ENTRY = "CL";
+
+const submittedBatchSourceLabel = async (
+  pool: any,
+  refNo: string | null | undefined
+): Promise<string | null> => {
+  const ref = String(refNo ?? "").trim();
+  if (!ref) return null;
+
+  const result = await pool
+    .request()
+    .input("REF_NO", sql.VarChar(50), ref)
+    .query(
+      `SELECT
+          (SELECT COUNT(1)
+             FROM [VInventory].[TBL_PURCHASE_GRN_HDR]
+            WHERE PURCHASE_GRN_REF_NO = @REF_NO
+              AND UPPER(ISNULL(LTRIM(RTRIM(STATUS_ENTRY)), '')) = '${SUBMITTED_ENTRY}') AS GRN_LOCKED,
+          (SELECT COUNT(1)
+             FROM [VInventory].[TBL_OPENING_STOCK_HDR]
+            WHERE OPENING_STOCK_REF_NO = @REF_NO
+              AND UPPER(ISNULL(LTRIM(RTRIM(STATUS_ENTRY)), '')) = '${SUBMITTED_ENTRY}') AS OPENING_LOCKED`
+    );
+
+  const row = result.recordset?.[0] || {};
+  if (Number(row.GRN_LOCKED ?? 0) > 0) return "Purchase GRN";
+  if (Number(row.OPENING_LOCKED ?? 0) > 0) return "Opening Stock";
+  return null;
+};
+
+const assertBatchSourceUnlocked = async (
+  pool: any,
+  refNo: string | null | undefined
+) => {
+  const label = await submittedBatchSourceLabel(pool, refNo);
+  if (!label) return;
+  const error = new Error(
+    `Batches cannot be added, edited or deleted because ${label} ${String(refNo).trim()} is already submitted.`
+  ) as Error & { httpStatus?: number };
+  error.httpStatus = 403;
+  throw error;
+};
+
+/* The stored source ref, which is what the guard must trust on an update or
+   delete (the request may not carry it at all). */
+const batchSourceRefOf = async (pool: any, batchId: any): Promise<string | null> => {
+  const id = numOrNull(batchId);
+  if (id === null) return null;
+  const result = await pool
+    .request()
+    .input("BATCH_ID", sql.Int, id)
+    .query(
+      `SELECT BATCH_SOURCE_REF_NO
+         FROM [VInventory].[TBL_BATCH_MASTER]
+        WHERE BATCH_ID = @BATCH_ID`
+    );
+  return result.recordset?.[0]?.BATCH_SOURCE_REF_NO ?? null;
+};
+
 /* The batch master is shared by the inventory documents (Purchase GRN,
    Opening Stock). Rows are linked back to their source document through
    BATCH_SOURCE_REF_NO (the document ref) and BATCH_SOURCE_DTL_ID (the source
@@ -181,6 +245,8 @@ export const saveBatchService = async (data: BatchMasterData) => {
   if (!pool) throw new Error("Database not connected");
 
   try {
+    await assertBatchSourceUnlocked(pool, data.BATCH_SOURCE_REF_NO);
+
     const result = await (
       await batchRequest(pool, pool.request(), data, "VInventory.SAVE_BATCH_MASTER")
     ).execute("VInventory.SAVE_BATCH_MASTER");
@@ -203,6 +269,11 @@ export const updateBatchService = async (data: BatchMasterData) => {
   if (!pool) throw new Error("Database not connected");
 
   try {
+    /* Both the stored source and the incoming one are checked: a batch may not
+       be edited in a submitted document, nor moved into one. */
+    await assertBatchSourceUnlocked(pool, await batchSourceRefOf(pool, data.BATCH_ID));
+    await assertBatchSourceUnlocked(pool, data.BATCH_SOURCE_REF_NO);
+
     const base = pool
       .request()
       .input("BATCH_ID", sql.Int, numOrNull(data.BATCH_ID) ?? 0);
@@ -231,6 +302,8 @@ export const deleteBatchService = async (
   if (!pool) throw new Error("Database not connected");
 
   try {
+    await assertBatchSourceUnlocked(pool, await batchSourceRefOf(pool, id));
+
     const result = await pool
       .request()
       .input("BATCH_ID", sql.Int, id)

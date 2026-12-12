@@ -3,7 +3,7 @@
 import { useState, useMemo, useEffect, useRef } from "react";
 import { Plus, Search, Pencil, Trash2, Loader2, FileText, MessageSquare, Send } from "lucide-react";
 import ConversationDialog from "./conversation-dialog";
-import QuotationConversationPanel from "./conversation-panel";
+import QuotationConversationView from "./conversation-view";
 import QuotationReview from "./quotation-review";
 import WizardShell from "@/components/wizard/WizardShell";
 import WizardSection from "@/components/wizard/WizardSection";
@@ -2111,17 +2111,11 @@ export default function PurchaseQuotationPage() {
           </TabsContent>
 
           <TabsContent value={CONVERSATION_TAB} className="mt-0">
-            <div className="flex h-[60vh] flex-col rounded-lg border p-4 bg-card">
-              <p className="mb-3 text-xs text-muted-foreground">
-                Queries and responses recorded against this purchase quotation.
-              </p>
-              <QuotationConversationPanel
-                key={currentQuotationNo || "new"}
-                refNo={currentQuotationNo}
-                statusEntry={form.STATUS_ENTRY}
-                className="min-h-0 flex-1"
-              />
-            </div>
+            <QuotationConversationView
+              refNo={currentQuotationNo}
+              statusEntry={form.STATUS_ENTRY}
+              className="h-[65vh]"
+            />
           </TabsContent>
         </Tabs>
       </WizardShell>
