@@ -10,7 +10,6 @@ import {
   Loader2,
   MessageSquare,
   ArrowLeft,
-  Save,
   Eye,
   Truck,
   Fuel,
@@ -181,6 +180,11 @@ const hasOutwardData = (hdr: any) => {
   return v !== null && v !== undefined && String(v).trim() !== "";
 };
 
+const hasInwardData = (hdr: any) =>
+  Boolean(hdr?.IN_TIME) ||
+  numOrNull(hdr?.IN_ODOMETER) !== null ||
+  numOrNull(hdr?.IN_FUEL_LEVEL) !== null;
+
 const fetchList = async (url: string) => {
   const response = await fetch(url);
   if (!response.ok) {
@@ -260,8 +264,17 @@ const toLines = (rows: TruckTripDtl[], movement: "OUT" | "IN"): LineRow[] =>
       REMARKS: r.REMARKS || "",
     }));
 
-function StatusBadge({ entry }: { entry?: string }) {
+function StatusBadge({
+  entry,
+  outward = false,
+  inward = false,
+}: {
+  entry?: string;
+  outward?: boolean;
+  inward?: boolean;
+}) {
   const done = isLocked(entry);
+  const label = done ? "Completed" : outward && !inward ? "Out" : "Draft";
   return (
     <Badge
       variant="outline"
@@ -271,7 +284,7 @@ function StatusBadge({ entry }: { entry?: string }) {
           : "bg-amber-500/10 text-amber-600 border-amber-200"
       } px-2 py-0.5 text-[10px] uppercase font-bold`}
     >
-      {done ? "Completed" : "Draft"}
+      {label}
     </Badge>
   );
 }
@@ -623,6 +636,7 @@ export default function TruckTripLogPage() {
   const [mode, setMode] = useState<"list" | "form">("list");
   const [viewOnly, setViewOnly] = useState(false);
   const [outwardLocked, setOutwardLocked] = useState(false);
+  const [entrySection, setEntrySection] = useState<"OUT" | "IN" | "">("");
   const [form, setForm] = useState<Record<string, any>>(emptyForm());
   const [outLines, setOutLines] = useState<LineRow[]>([]);
   const [inLines, setInLines] = useState<LineRow[]>([]);
@@ -767,6 +781,14 @@ export default function TruckTripLogPage() {
     return "—";
   }, [form.OUT_ODOMETER, form.IN_ODOMETER, form.TOTAL_KM]);
 
+  /* Inward is considered started when any header field or product line is
+     present. Outward-only trips stay as Draft until the return is recorded. */
+  const hasInwardEntry =
+    Boolean(form.IN_TIME) ||
+    numOrNull(form.IN_ODOMETER) !== null ||
+    numOrNull(form.IN_FUEL_LEVEL) !== null ||
+    inLines.length > 0;
+
   const setFormKey = (key: string, value: any) =>
     setForm((f) => ({ ...f, [key]: value }));
 
@@ -815,6 +837,7 @@ export default function TruckTripLogPage() {
     refetchTrucks();
     setViewOnly(false);
     setOutwardLocked(false);
+    setEntrySection("");
     setForm(emptyForm());
     setOutLines([]);
     setInLines([]);
@@ -827,6 +850,7 @@ export default function TruckTripLogPage() {
     const tripNo = item.tripNo || item.TRIP_NO;
     setViewOnly(readOnlyView || isLocked(item.STATUS_ENTRY));
     setOutwardLocked(hasOutwardData(item));
+    setEntrySection("");
     setMode("form");
     setForm(fromHdr(item));
     setOutLines([]);
@@ -961,32 +985,8 @@ export default function TruckTripLogPage() {
     return validateLines(inLines, "Inward");
   };
 
-  const handleSaveDraft = async () => {
-    const invalid = validateOutward();
-    if (invalid) {
-      toast({ title: invalid, variant: "destructive", duration: DEFAULT_TOAST_DURATION });
-      return;
-    }
-
-    setSaving(true);
-    try {
-      const tripNo = await persistTrip();
-      await loadTrip(tripNo);
-      await dispatch(fetchTruckTrips({ status: statusFilter }));
-      toast({ title: "Truck trip saved", duration: DEFAULT_TOAST_DURATION });
-    } catch (e: any) {
-      toast({
-        title: typeof e === "string" ? e : e?.message || "Failed to save truck trip",
-        variant: "destructive",
-        duration: DEFAULT_TOAST_DURATION,
-      });
-    } finally {
-      setSaving(false);
-    }
-  };
-
   const validateForSubmit = (): string | null => {
-    const invalid = validateOutward() || validateInward();
+    const invalid = validateInward();
     if (invalid) return invalid;
 
     if (form.OUT_TIME && form.IN_TIME) {
@@ -1003,23 +1003,45 @@ export default function TruckTripLogPage() {
   };
 
   const handleSubmit = async () => {
-    const invalid = validateForSubmit();
-    if (invalid) {
-      toast({ title: invalid, variant: "destructive", duration: DEFAULT_TOAST_DURATION });
+    const outwardInvalid = validateOutward();
+    if (outwardInvalid) {
+      setEntrySection("OUT");
+      toast({ title: outwardInvalid, variant: "destructive", duration: DEFAULT_TOAST_DURATION });
       return;
+    }
+
+    if (hasInwardEntry) {
+      const inwardInvalid = validateForSubmit();
+      if (inwardInvalid) {
+        setEntrySection("IN");
+        toast({ title: inwardInvalid, variant: "destructive", duration: DEFAULT_TOAST_DURATION });
+        return;
+      }
     }
 
     setSaving(true);
     try {
       const tripNo = await persistTrip();
-      await dispatch(submitTruckTrip(tripNo)).unwrap();
-      await loadTrip(tripNo);
-      await dispatch(fetchTruckTrips({ status: statusFilter }));
-      setViewOnly(true);
-      toast({ title: "Truck trip submitted and closed", duration: DEFAULT_TOAST_DURATION });
+
+      if (hasInwardEntry) {
+        await dispatch(submitTruckTrip(tripNo)).unwrap();
+        await loadTrip(tripNo);
+        await dispatch(fetchTruckTrips({ status: statusFilter }));
+        setViewOnly(true);
+        toast({ title: "Truck trip submitted and completed", duration: DEFAULT_TOAST_DURATION });
+      } else {
+        await loadTrip(tripNo);
+        await dispatch(fetchTruckTrips({ status: statusFilter }));
+        setEntrySection("");
+        toast({
+          title: "Outward saved as Draft",
+          description: "Add inward details when the truck returns, then Submit again.",
+          duration: DEFAULT_TOAST_DURATION,
+        });
+      }
     } catch (e: any) {
       toast({
-        title: typeof e === "string" ? e : e?.message || "Failed to submit truck trip",
+        title: typeof e === "string" ? e : e?.message || "Failed to save truck trip",
         variant: "destructive",
         duration: DEFAULT_TOAST_DURATION,
       });
@@ -1055,7 +1077,7 @@ export default function TruckTripLogPage() {
           <div>
             <h1 className="text-2xl font-bold text-foreground">Truck Trip Log</h1>
             <p className="text-sm text-muted-foreground">
-              Record truck outward and inward trips with products, speedometer and fuel level
+              Record the outward trip, then add inward details when the truck returns
             </p>
           </div>
           <Button
@@ -1146,6 +1168,10 @@ export default function TruckTripLogPage() {
                   {paginated.map((item: any, idx: number) => {
                     const tripNo = item.tripNo || item.TRIP_NO;
                     const submitted = isLocked(item.STATUS_ENTRY);
+                    /* Edit is only for an outward-only draft. Once inward is
+                       recorded (or the trip is completed) it is not editable. */
+                    const canEdit =
+                      !submitted && hasOutwardData(item) && !hasInwardData(item);
                     return (
                       <tr
                         key={item.id || tripNo || idx}
@@ -1161,7 +1187,7 @@ export default function TruckTripLogPage() {
                             >
                               <Eye className="w-4 h-4 text-muted-foreground" />
                             </button>
-                            {!submitted && (
+                            {canEdit && (
                               <button
                                 type="button"
                                 onClick={() => openTrip(item, false)}
@@ -1202,7 +1228,11 @@ export default function TruckTripLogPage() {
                           {item.OUT_LINE_COUNT ?? 0} / {item.IN_LINE_COUNT ?? 0}
                         </td>
                         <td className="p-3">
-                          <StatusBadge entry={item.STATUS_ENTRY} />
+                          <StatusBadge
+                            entry={item.STATUS_ENTRY}
+                            outward={hasOutwardData(item)}
+                            inward={hasInwardData(item)}
+                          />
                         </td>
                       </tr>
                     );
@@ -1366,11 +1396,14 @@ export default function TruckTripLogPage() {
             <ArrowLeft className="w-4 h-4 mr-1" /> Back
           </Button>
           <div className="flex gap-2">
-            {!locked && (
+            {viewOnly && !locked && hasOutwardData(form) && !hasInwardData(form) && (
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => setViewOnly(false)}
+                onClick={() => {
+                  setEntrySection("");
+                  setViewOnly(false);
+                }}
                 className="h-9"
               >
                 <Pencil className="w-4 h-4 mr-1" /> Edit
@@ -1409,7 +1442,11 @@ export default function TruckTripLogPage() {
                 </div>
               </div>
               <div className="flex flex-col items-start gap-1.5 sm:items-end">
-                <StatusBadge entry={form.STATUS_ENTRY} />
+                <StatusBadge
+                  entry={form.STATUS_ENTRY}
+                  outward={Boolean(form.tripNo) && hasOutwardData(form)}
+                  inward={hasInwardData(form)}
+                />
                 <p className="text-sm font-semibold text-slate-900">
                   {form.tripNo || "New Truck Trip"}
                 </p>
@@ -1552,7 +1589,11 @@ export default function TruckTripLogPage() {
               <h1 className="text-xl font-bold text-foreground">
                 {form.tripNo || "New Truck Trip"}
               </h1>
-              <StatusBadge entry={form.STATUS_ENTRY} />
+              <StatusBadge
+                entry={form.STATUS_ENTRY}
+                outward={Boolean(form.tripNo) && hasOutwardData(form)}
+                inward={hasInwardData(form)}
+              />
             </div>
             <p className="text-xs text-muted-foreground">
               {locked
@@ -1561,22 +1602,21 @@ export default function TruckTripLogPage() {
                   ? "Viewing trip details (read only)"
                   : form.tripNo
                     ? outwardLocked
-                      ? "Outward is locked. Add inward details when the truck returns, then Submit & Close."
-                      : "Update the outward / inward details and save"
-                    : "Fill the trip details, then save the draft to generate the trip number"}
+                      ? "Outward is saved. Select Inward to record the truck return, then Submit."
+                      : "Update the outward details, then Submit."
+                    : "Fill the trip details and outward entry, then Submit."}
             </p>
           </div>
         </div>
         {!readOnly && (
-          <div className="flex gap-2 self-end sm:self-auto">
-            <Button variant="outline" onClick={handleSaveDraft} disabled={saving || formLoading}>
-              {saving ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Save className="w-4 h-4 mr-2" />}
-              Save Draft
-            </Button>
+          <div className="flex flex-col items-stretch gap-1 self-end sm:items-end sm:self-auto">
             <Button onClick={handleSubmit} disabled={saving || formLoading}>
               {saving ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Send className="w-4 h-4 mr-2" />}
-              Submit &amp; Close
+              Submit
             </Button>
+            <p className="text-[10px] text-muted-foreground">
+              Outward only → Draft · Inward added → Completed
+            </p>
           </div>
         )}
       </div>
@@ -1745,7 +1785,42 @@ export default function TruckTripLogPage() {
         </div>
       </section>
 
+      {/* Outward / Inward selector */}
+      <section className="rounded-xl border bg-card p-4 sm:p-6 shadow-sm">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-2">
+            <Truck className="w-4 h-4 text-primary" />
+            <h2 className="text-sm font-semibold uppercase tracking-wider">Trip Entry</h2>
+          </div>
+          <div className="flex items-center gap-2">
+            <Label htmlFor="entry-section" className="text-xs text-muted-foreground">
+              Select Entry
+            </Label>
+            <Select
+              value={entrySection}
+              onValueChange={(v) => setEntrySection(v as "OUT" | "IN" | "")}
+            >
+              <SelectTrigger id="entry-section" className="h-9 w-64 text-xs">
+                <SelectValue placeholder="Select entry type" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="OUT">Outward (Truck Leaving)</SelectItem>
+                <SelectItem value="IN">Inward (Truck Returning)</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+        <p className="mt-2 text-[11px] text-muted-foreground">
+          {entrySection === ""
+            ? "Select Outward to record the truck leaving, or Inward to record its return."
+            : entrySection === "OUT"
+              ? "Outward details are mandatory. Submitting with outward only keeps the trip as Draft."
+              : "Inward is optional. Enter date/time, speedometer and fuel together when the truck returns."}
+        </p>
+      </section>
+
       {/* Outward */}
+      {entrySection === "OUT" && (
       <section className="rounded-xl border bg-card p-4 sm:p-6 shadow-sm space-y-4">
         <div className="flex flex-wrap items-center gap-2">
           <Gauge className="w-4 h-4 text-primary" />
@@ -1830,8 +1905,10 @@ export default function TruckTripLogPage() {
           onRemoveSaved={addDeletedLineId}
         />
       </section>
+      )}
 
       {/* Inward */}
+      {entrySection === "IN" && (
       <section className="rounded-xl border bg-card p-4 sm:p-6 shadow-sm space-y-4">
         <div className="flex flex-wrap items-center gap-2">
           <Truck className="w-4 h-4 text-primary" />
@@ -1920,6 +1997,7 @@ export default function TruckTripLogPage() {
           onRemoveSaved={addDeletedLineId}
         />
       </section>
+      )}
     </div>
   );
 }
