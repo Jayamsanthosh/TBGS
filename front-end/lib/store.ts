@@ -153,8 +153,10 @@ import purchaseQuotationConversationReducer from "./purchaseQuotationConversatio
 import purchaseOrderMasterReducer from "./purchaseOrderMasterSlice";
 import openingStockMasterReducer from "./openingStockMasterSlice";
 import purchaseGrnMasterReducer from "./purchaseGrnMasterSlice";
+import truckTripReducer from "./truckTripSlice";
 import purchaseInvoiceMasterReducer from "./purchaseInvoiceMasterSlice";
 import purchaseInvoiceConversationReducer from "./purchaseInvoiceConversationSlice";
+import documentConversationReducer from "./documentConversationSlice";
 import batchMasterReducer from "./batchMasterSlice";
 import approvalStageReducer from "./approvalStageSlice";
 import approvalTemplateReducer from "./approvalTemplateSlice";
@@ -319,8 +321,10 @@ export const store = configureStore({
 purchaseOrderMaster: purchaseOrderMasterReducer,
     openingStockMaster: openingStockMasterReducer,
     purchaseGrnMaster: purchaseGrnMasterReducer,
+    truckTrip: truckTripReducer,
     purchaseInvoiceMaster: purchaseInvoiceMasterReducer,
     purchaseInvoiceConversation: purchaseInvoiceConversationReducer,
+    documentConversation: documentConversationReducer,
     batchMaster: batchMasterReducer,
     approvalStage: approvalStageReducer,
     approvalTemplate: approvalTemplateReducer,

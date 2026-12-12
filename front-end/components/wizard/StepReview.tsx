@@ -1,7 +1,9 @@
 "use client";
 
-import { Plus } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Plus, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import type { ReviewColumn } from "./types";
 
 const show = (v: any) => {
@@ -24,6 +26,9 @@ export default function StepReview({
   onAddLine,
   addLabel = "Add Line",
   showLines = true,
+  searchable = false,
+  searchPlaceholder = "Search lines...",
+  resetKey,
 }: {
   headerTitle?: string;
   headerFields: { label: string; value: any }[];
@@ -36,7 +41,31 @@ export default function StepReview({
   onAddLine?: () => void;
   addLabel?: string;
   showLines?: boolean;
+  /* Shows a search box beside the detail title. It filters the line table on
+     every rendered column, so a product, category or reference number can be
+     found without scanning the whole list. */
+  searchable?: boolean;
+  searchPlaceholder?: string;
+  /* Changing this (e.g. the open document's reference) clears the search, so a
+     filter from the previous record never hides the lines of the next one. */
+  resetKey?: string | number;
 }) {
+  const [query, setQuery] = useState("");
+
+  useEffect(() => {
+    setQuery("");
+  }, [resetKey]);
+
+  const term = query.trim().toLowerCase();
+  /* Filtering on the rendered cell text keeps the search in step with whatever
+     each page chooses to show (names, numbers, dates) with no per-column setup. */
+  const filteredRows = useMemo(() => {
+    if (!term) return rows;
+    return rows.filter((row) =>
+      columns.some((column) => String(column.render(row) ?? "").toLowerCase().includes(term))
+    );
+  }, [rows, columns, term]);
+
   return (
     <div className="space-y-4">
       <div className="rounded-lg border border-border">
@@ -55,10 +84,24 @@ export default function StepReview({
 
       {showLines ? (
         <div className="rounded-lg border border-border overflow-hidden">
-        <div className="flex items-center justify-between gap-2 border-b bg-muted/30 px-3 py-2">
-          <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-            {dtlTitle} ({rows.length})
-          </p>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-3 py-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+              {dtlTitle} ({term ? `${filteredRows.length} of ${rows.length}` : rows.length})
+            </p>
+            {searchable && rows.length > 0 ? (
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder={searchPlaceholder}
+                  aria-label={`Search ${dtlTitle}`}
+                  className="h-7 w-48 pl-7 text-xs"
+                />
+              </div>
+            ) : null}
+          </div>
           {onAddLine ? (
             <Button variant="outline" size="sm" onClick={onAddLine} className="h-7 text-xs">
               <Plus className="w-3.5 h-3.5 mr-1" /> {addLabel}
@@ -68,6 +111,10 @@ export default function StepReview({
 
         {rows.length === 0 ? (
           <p className="p-4 text-center text-xs text-muted-foreground">{emptyMessage}</p>
+        ) : filteredRows.length === 0 ? (
+          <p className="p-4 text-center text-xs text-muted-foreground">
+            No lines match "{query.trim()}".
+          </p>
         ) : (
           <div className="max-h-[40vh] overflow-auto">
             <table className="w-full text-xs border-collapse whitespace-nowrap">
@@ -84,7 +131,7 @@ export default function StepReview({
                 </tr>
               </thead>
               <tbody>
-                {rows.map((row, i) => (
+                {filteredRows.map((row, i) => (
                   <tr key={row.key ?? i} className="border-t hover:bg-muted/30 transition-colors">
                     {columns.map((c, ci) => {
                       const value = c.render(row);

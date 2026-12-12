@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useMemo, useEffect } from "react";
-import { Plus, Search, Pencil, Trash2, Loader2, Send } from "lucide-react";
+import { Plus, Search, Pencil, Trash2, Loader2, Send, MessageSquare } from "lucide-react";
 import RequestReview from "./request-review";
 import WizardShell from "@/components/wizard/WizardShell";
 import WizardSection from "@/components/wizard/WizardSection";
@@ -33,6 +33,8 @@ import {
   PurchaseRequestGridData,
 } from "@/lib/purchaseRequestMasterSlice";
 import { useLinkPagesId } from "@/hooks/useLinkPagesId";
+import DocumentConversationView from "@/components/DocumentConversationView";
+import DocumentConversationDialog from "@/components/DocumentConversationDialog";
 import { useApiQuery } from "@/lib/reduxQuery";
 import { API_URL } from "@/lib/config";
 import { formatDate, clampNonNegative } from "@/lib/validation";
@@ -121,6 +123,12 @@ const fmtDate = (d: any) => {
   return `${date.getFullYear()}-${mm}-${dd}`;
 };
 
+/* Resolves an id back to the label shown in its dropdown. The review table used
+   to print the raw id because an editable line only carries ids, never the
+   master's name. */
+const labelFromOptions = (options: { value: string; label: string }[] | undefined, v: any) =>
+  (options || []).find((o) => o.value === String(v ?? ""))?.label || "";
+
 export default function PurchaseRequestPage() {
   const dispatch = useAppDispatch();
   const { items, loading, error } = useAppSelector((s) => s.purchaseRequestMaster);
@@ -143,6 +151,11 @@ export default function PurchaseRequestPage() {
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [submitTarget, setSubmitTarget] = useState<any | null>(null);
   const [submittingRef, setSubmittingRef] = useState<string | null>(null);
+  const [conversationFor, setConversationFor] = useState<{ no: string; statusEntry?: string } | null>(null);
+
+  const currentRequestNo = editing
+    ? String(editing.purchaseRequestNo ?? editing.PURCHASE_REQUEST_NO ?? "")
+    : String(form.PURCHASE_REQUEST_NO ?? "");
 
   /* Block creating a new request until the current one has been submitted. */
   const pendingEntry = useMemo(() => findPendingEntry(Array.isArray(items) ? items : []), [items]);
@@ -196,7 +209,7 @@ export default function PurchaseRequestPage() {
   /* Distinct REFERENCE_NO values already saved on purchase request detail lines,
      grouped by REFERENCE_TYPE_ID. These power the Reference No dropdown once a
      Reference Type is picked. */
-  const { data: refNumberPairs } = useApiQuery("pr-ref-numbers", () => fetchList(`${API_URL}/purchase-requests/reference-numbers`));
+  const { data: refNumberPairs } = useApiQuery("pr-ref-numbers", () => fetchList(`${API_URL}/purchase-request/reference-numbers`));
 
   /* Reference No options per reference type. The row's own value is merged back
      in so an already-saved line always shows its stored number even before the
@@ -1093,14 +1106,38 @@ export default function PurchaseRequestPage() {
     requestTypeOptions, priorityOptions, statusOptions, locationOptions,
   ]);
 
-  /* Only lines with content reach the review and the payload. */
+  /* Only lines with content reach the review and the payload. The review table
+     prints display names, but a line only stores ids, so each id is resolved
+     against the loaded masters here - otherwise the Request Detail Lines table
+     falls back to showing raw numbers (e.g. Main Category 1 instead of Diary). */
   const reviewRows = useMemo(
     () =>
-      dtls.filter(
-        (r: any) =>
-          r.REFERENCE_TYPE_ID || r.PRODUCT_ID || r.MAIN_CATEGORY_ID || (r.DESCRIPTION || "").trim()
-      ),
-    [dtls]
+      dtls
+        .filter(
+          (r: any) =>
+            r.REFERENCE_TYPE_ID || r.PRODUCT_ID || r.MAIN_CATEGORY_ID || (r.DESCRIPTION || "").trim()
+        )
+        .map((r: any) => ({
+          ...r,
+          REFERENCE_TYPE_NAME: labelFromOptions(refTypeOptions, r.REFERENCE_TYPE_ID),
+          MAIN_CATEGORY_NAME: labelFromOptions(mainCategoryOptions, r.MAIN_CATEGORY_ID),
+          SUB_CATEGORY_NAME:
+            (Array.isArray(subCategories) ? subCategories : []).find(
+              (s: any) => String(s.SUB_CATEGORY_ID) === String(r.SUB_CATEGORY_ID ?? "")
+            )?.SUB_CATEGORY_NAME || "",
+          PRODUCT_NAME: productNameFor(r.PRODUCT_ID),
+          UOM_NAME: labelFromOptions(uomOptions, r.UOM_ID),
+          TRUCK_NAME: labelFromOptions(truckOptions, r.TRUCK_ID),
+        })),
+    [
+      dtls,
+      refTypeOptions,
+      mainCategoryOptions,
+      subCategories,
+      products,
+      uomOptions,
+      truckOptions,
+    ]
   );
 
   const focusOn = (key: string) => setFocusRequest({ key, nonce: Date.now() });
@@ -1212,6 +1249,16 @@ export default function PurchaseRequestPage() {
                   <tr key={item.id || idx} className="border-b hover:bg-muted/30 transition-colors">
                     <td className="p-3 flex gap-2">
                       <button onClick={() => openEdit(item)} className="p-1.5 rounded hover:bg-muted transition-colors"><Pencil className="w-4 h-4 text-muted-foreground" /></button>
+                      {refNo && (
+                        <button
+                          onClick={() => setConversationFor({ no: refNo, statusEntry: item.statusEntry ?? item.STATUS_ENTRY })}
+                          title={`Conversation for ${refNo}`}
+                          aria-label={`Conversation for ${refNo}`}
+                          className="p-1.5 rounded hover:bg-muted transition-colors"
+                        >
+                          <MessageSquare className="w-4 h-4 text-muted-foreground" />
+                        </button>
+                      )}
                       {isAdmin && <button onClick={() => setDeleteId(item.purchaseRequestNo ?? item.PURCHASE_REQUEST_NO)} className="p-1.5 rounded hover:bg-destructive/10 transition-colors"><Trash2 className="w-4 h-4 text-destructive" /></button>}
                       <button
                         data-skip-submit-confirm
@@ -1318,6 +1365,22 @@ export default function PurchaseRequestPage() {
         onSave={handleSave}
         focusStep={focusRequest}
         footerNote={`${dtls.length} line${dtls.length === 1 ? "" : "s"}`}
+        formTabLabel="Purchase Request"
+        extraTabs={[
+          {
+            key: "conversation",
+            label: "Conversation",
+            content: (
+              <DocumentConversationView
+                module="purchase-request"
+                refNo={currentRequestNo}
+                statusEntry={form.STATUS_ENTRY}
+                documentLabel="Purchase Request"
+                className="h-[65vh]"
+              />
+            ),
+          },
+        ]}
       >
         <WizardSection
           stepKey={HDR_STEP}
@@ -1439,9 +1502,19 @@ export default function PurchaseRequestPage() {
             rows={reviewRows}
             onEditLine={scrollToLine}
             onAddLine={addDtl}
+            resetKey={form.PURCHASE_REQUEST_NO || "new"}
           />
         </WizardSection>
       </WizardShell>
+
+      <DocumentConversationDialog
+        open={!!conversationFor}
+        onOpenChange={(v) => { if (!v) setConversationFor(null); }}
+        module="purchase-request"
+        refNo={conversationFor?.no ?? ""}
+        statusEntry={conversationFor?.statusEntry}
+        documentLabel="Purchase Request"
+      />
 
       <AlertDialog open={!!deleteId} onOpenChange={(open) => !open && setDeleteId(null)}>
         <AlertDialogContent>

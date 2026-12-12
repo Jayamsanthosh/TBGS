@@ -1,6 +1,7 @@
 import sql from "mssql";
 import { getPool } from "../config/db";
 import { parseSprocResult } from "../utils/sprocResult";
+import { deleteDocumentConversationsByRefService } from "./documentConversation.services";
 
 export interface PurchaseRequestDtl {
   PURCHASE_REQUEST_DTL_ID?: number;
@@ -577,6 +578,11 @@ export const deletePurchaseRequestHdrService = async (
       result.recordset?.[0],
       "Failed to delete purchase request header"
     );
+
+    /* The thread goes with the document, so no reply is left pointing at a
+       request that no longer exists. */
+    await deleteDocumentConversationsByRefService("purchase-request", refNo);
+
     return { message: message || "Purchase Request deleted successfully" };
   } catch (error) {
     console.error("DELETE_PURCHASE_REQUEST_HDR error:", error);

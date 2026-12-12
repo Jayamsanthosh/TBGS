@@ -1,6 +1,7 @@
 import sql from "mssql";
 import { getPool } from "../config/db";
 import { parseSprocResult } from "../utils/sprocResult";
+import { deleteDocumentConversationsByRefService } from "./documentConversation.services";
 
 export interface PurchaseOrderDtl {
   PURCHASE_ORDER_DTL_ID?: number;
@@ -913,6 +914,10 @@ export const deletePurchaseOrderHdrService = async (
       error.httpStatus = 400;
       throw error;
     }
+
+    /* The thread goes with the order, so no reply is left pointing at a
+       document that no longer exists. */
+    await deleteDocumentConversationsByRefService("purchase-order", refNo);
 
     return { message: message || "Purchase Order deleted successfully" };
   } catch (error) {

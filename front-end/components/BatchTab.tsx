@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Plus, Pencil, Trash2, Loader2 } from "lucide-react";
+import { Plus, Pencil, Trash2, Loader2, Lock } from "lucide-react";
 import { useAppDispatch, useAppSelector } from "@/lib/store";
 import {
   fetchBatchesBySource,
@@ -57,6 +57,7 @@ export default function BatchTab({
   openFor,
   pendingBatches,
   onPendingBatchesChange,
+  locked = false,
 }: {
   refNo: string;
   lines: BatchTabLine[];
@@ -78,6 +79,9 @@ export default function BatchTab({
      keyed by pendingLineIdKey in this mode and re-pointed after the save. */
   pendingBatches?: BatchMasterData[];
   onPendingBatchesChange?: (batches: BatchMasterData[]) => void;
+  /* The host document has been submitted: its stock movement is final, so the
+     batch rows are view-only. Adding, editing and deleting are all blocked. */
+  locked?: boolean;
 }) {
   const dispatch = useAppDispatch();
   const { items: storeItems, loading } = useAppSelector((s) => s.batchMaster);
@@ -199,12 +203,14 @@ export default function BatchTab({
   };
 
   const openAdd = () => {
+    if (locked) return;
     setEditing(null);
     setForm({});
     setFormOpen(true);
   };
 
   const openEdit = (row: BatchMasterData) => {
+    if (locked) return;
     setEditing(row);
     setForm({
       BATCH_SOURCE_DTL_ID: row.BATCH_SOURCE_DTL_ID != null ? String(row.BATCH_SOURCE_DTL_ID) : "",
@@ -240,7 +246,7 @@ export default function BatchTab({
      line. Batch No and Batch Qty stay blank so the next batch quantity is typed in
      by the user; the running totals are shown in the dialog header. */
   useEffect(() => {
-    if (!openFor || (!refNo && !isPending)) return;
+    if (!openFor || locked || (!refNo && !isPending)) return;
     if (lastOpenNonce.current === openFor.nonce) return;
     lastOpenNonce.current = openFor.nonce;
     const dtlId = String(openFor.dtlId);
@@ -256,7 +262,7 @@ export default function BatchTab({
       REMARKS: l?.REMARKS || "",
     });
     setFormOpen(true);
-  }, [openFor, refNo, isPending, lineByDtlId]);
+  }, [openFor, refNo, isPending, lineByDtlId, locked]);
 
   const toNumOrNull = (v: any) => {
     if (v === "" || v === null || v === undefined) return null;
@@ -267,7 +273,18 @@ export default function BatchTab({
   const nextPendingId = () =>
     (pendingBatches || []).reduce((m, b) => Math.max(m, Number(b.BATCH_ID) || 0), 0) + 1;
 
+  const lockedMessage = `${documentLabel} ${refNo || ""}`.trim();
+
   const handleSave = async () => {
+    if (locked) {
+      toast({
+        title: `${lockedMessage} is already submitted`,
+        description: "Batches cannot be changed after submission.",
+        variant: "destructive",
+        duration: DEFAULT_TOAST_DURATION,
+      });
+      return;
+    }
     /* A detail line is addressed by a key: the stored detail id once the
        document is saved, the row key of the line while the document is still
        being entered. Both are compared as text - a row key is not a number,
@@ -371,6 +388,16 @@ export default function BatchTab({
 
   const handleDelete = async () => {
     if (deleteId == null) return;
+    if (locked) {
+      setDeleteId(null);
+      toast({
+        title: `${lockedMessage} is already submitted`,
+        description: "Batches cannot be changed after submission.",
+        variant: "destructive",
+        duration: DEFAULT_TOAST_DURATION,
+      });
+      return;
+    }
     if (isPending) {
       onPendingBatchesChange?.(
         (pendingBatches || []).filter((b) => Number(b.BATCH_ID) !== Number(deleteId))
@@ -412,12 +439,20 @@ export default function BatchTab({
       <div className="flex items-center justify-between">
         <div>
           <h3 className="text-sm font-semibold text-foreground">Batches</h3>
-          <p className="text-xs text-muted-foreground">Add one or more batches for {refNo}</p>
+          {locked ? (
+            <p className="flex items-center gap-1 text-xs text-muted-foreground">
+              <Lock className="h-3.5 w-3.5" />
+              {lockedMessage} is already submitted, so its batches are locked.
+            </p>
+          ) : (
+            <p className="text-xs text-muted-foreground">Add one or more batches for {refNo}</p>
+          )}
         </div>
         <Button
           type="button"
           onClick={openAdd}
-          disabled={formOpen || lineOptions.length === 0}
+          disabled={locked || formOpen || lineOptions.length === 0}
+          title={locked ? `Batches are locked because ${lockedMessage} is submitted` : undefined}
           className="h-8 text-xs"
         >
           <Plus className="w-3.5 h-3.5 mr-1" /> Add Batch
@@ -555,10 +590,22 @@ export default function BatchTab({
               {(items || []).map((b: BatchMasterData) => (
                 <tr key={b.BATCH_ID} className="border-b hover:bg-muted/30 transition-colors">
                   <td className="p-3 flex gap-2">
-                    <button type="button" onClick={() => openEdit(b)} className="p-1.5 rounded hover:bg-muted transition-colors">
+                    <button
+                      type="button"
+                      onClick={() => openEdit(b)}
+                      disabled={locked}
+                      title={locked ? `Batches are locked because ${lockedMessage} is submitted` : "Edit batch"}
+                      className="p-1.5 rounded hover:bg-muted transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
                       <Pencil className="w-4 h-4 text-muted-foreground" />
                     </button>
-                    <button type="button" onClick={() => setDeleteId(Number(b.BATCH_ID))} className="p-1.5 rounded hover:bg-destructive/10 transition-colors">
+                    <button
+                      type="button"
+                      onClick={() => setDeleteId(Number(b.BATCH_ID))}
+                      disabled={locked}
+                      title={locked ? `Batches are locked because ${lockedMessage} is submitted` : "Delete batch"}
+                      className="p-1.5 rounded hover:bg-destructive/10 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
                       <Trash2 className="w-4 h-4 text-destructive" />
                     </button>
                   </td>

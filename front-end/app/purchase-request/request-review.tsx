@@ -11,12 +11,15 @@ export default function RequestReview({
   rows,
   onEditLine,
   onAddLine,
+  resetKey,
 }: {
   form: Record<string, any>;
   headerLabels: Record<string, string>;
   rows: any[];
   onEditLine: (row: any) => void;
   onAddLine: () => void;
+  /* Changing the open document clears the line search. */
+  resetKey?: string | number;
 }) {
   const shown = (v: any) => (v === null || v === undefined || v === "" ? "" : v);
   const num = (v: any) => (v === "" || v == null ? "-" : v);
@@ -66,6 +69,9 @@ export default function RequestReview({
       emptyMessage="No detail lines added. Use Add Line to create one."
       onAddLine={onAddLine}
       addLabel="Add Line"
+      searchable
+      searchPlaceholder="Search lines..."
+      resetKey={resetKey}
     />
   );
 }

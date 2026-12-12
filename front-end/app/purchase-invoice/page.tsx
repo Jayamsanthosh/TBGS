@@ -12,7 +12,7 @@ import AttachmentsPanel, { type PendingAttachment } from "@/components/Attachmen
 import PurchaseOrderPdfActions from "@/components/PurchaseOrderPdfActions";
 import { DMS_LINK_ID } from "@/lib/dmsSlice";
 import AdditionalChargesPanel from "./additional-charges-panel";
-import InvoiceConversationPanel from "./conversation-panel";
+import InvoiceConversationView from "./conversation-view";
 import ConversationDialog from "./conversation-dialog";
 import { useLinkPagesId } from "@/hooks/useLinkPagesId";
 import {
@@ -1741,18 +1741,12 @@ export default function PurchaseInvoicePage() {
           </TabsContent>
 
           <TabsContent value={CONVERSATION_TAB} className="mt-0">
-            <div className="flex h-[60vh] flex-col rounded-lg border p-4 bg-card">
-              <p className="mb-3 text-xs text-muted-foreground">
-                Queries and responses recorded against this purchase invoice.
-              </p>
-              <InvoiceConversationPanel
-                key={currentRef || "new"}
-                refNo={currentRef}
-                linkPagesId={linkPagesId}
-                statusEntry={form.STATUS_ENTRY}
-                className="min-h-0 flex-1"
-              />
-            </div>
+            <InvoiceConversationView
+              refNo={currentRef}
+              linkPagesId={linkPagesId}
+              statusEntry={form.STATUS_ENTRY}
+              className="h-[65vh]"
+            />
           </TabsContent>
         </Tabs>
       </WizardShell>
