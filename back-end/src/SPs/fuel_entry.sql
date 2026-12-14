@@ -3,6 +3,9 @@
    Fuel Entry (litres filled against a truck / driver)
    ---------------------------------------------------------------------
    Table : VMaster.TBL_FUEL_ENTRY
+           Master-driven: FUEL_TYPE_ID -> TBL_FUEL_TYPE_MASTER
+                          FUEL_STATION_ID -> TBL_FUEL_STATION_MASTER
+                          COUNTRY_ID / REGION_ID / DISTRICT_ID -> location masters
    SPs   : VMaster.SHOW_FUEL_ENTRY
            VMaster.GET_FUEL_ENTRY
            VMaster.SAVE_FUEL_ENTRY
@@ -34,6 +37,11 @@ BEGIN
         DRIVER_NAME          VARCHAR(100)  NULL,
         DRIVER_PHONE         VARCHAR(50)   NULL,
         FUEL_LTR             DECIMAL(10,2) NOT NULL,
+        FUEL_TYPE_ID         INT           NULL,
+        FUEL_STATION_ID      INT           NULL,
+        COUNTRY_ID           INT           NULL,
+        REGION_ID            INT           NULL,
+        DISTRICT_ID          INT           NULL,
         STATUS               TINYINT       NOT NULL CONSTRAINT DF_FUEL_ENTRY_STATUS DEFAULT (1),
         LINK_ID              INT           NULL,
         CREATED_BY           VARCHAR(50)   NULL,
@@ -55,6 +63,55 @@ BEGIN
 END
 ELSE
     PRINT 'VMaster.TBL_FUEL_ENTRY already exists - skipped.';
+GO
+
+/* ---- Master-driven columns (guarded so re-running is safe) ---- */
+IF COL_LENGTH('VMaster.TBL_FUEL_ENTRY', 'FUEL_TYPE_ID') IS NULL
+    ALTER TABLE [VMaster].[TBL_FUEL_ENTRY] ADD FUEL_TYPE_ID INT NULL;
+GO
+IF COL_LENGTH('VMaster.TBL_FUEL_ENTRY', 'FUEL_STATION_ID') IS NULL
+    ALTER TABLE [VMaster].[TBL_FUEL_ENTRY] ADD FUEL_STATION_ID INT NULL;
+GO
+IF COL_LENGTH('VMaster.TBL_FUEL_ENTRY', 'COUNTRY_ID') IS NULL
+    ALTER TABLE [VMaster].[TBL_FUEL_ENTRY] ADD COUNTRY_ID INT NULL;
+GO
+IF COL_LENGTH('VMaster.TBL_FUEL_ENTRY', 'REGION_ID') IS NULL
+    ALTER TABLE [VMaster].[TBL_FUEL_ENTRY] ADD REGION_ID INT NULL;
+GO
+IF COL_LENGTH('VMaster.TBL_FUEL_ENTRY', 'DISTRICT_ID') IS NULL
+    ALTER TABLE [VMaster].[TBL_FUEL_ENTRY] ADD DISTRICT_ID INT NULL;
+GO
+
+/* ---- Foreign keys to the master tables (guarded) ---- */
+IF NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = 'FK_FUEL_ENTRY_FUEL_TYPE')
+    ALTER TABLE [VMaster].[TBL_FUEL_ENTRY]
+        ADD CONSTRAINT FK_FUEL_ENTRY_FUEL_TYPE
+        FOREIGN KEY (FUEL_TYPE_ID)
+        REFERENCES [VMaster].[TBL_FUEL_TYPE_MASTER] (FUEL_TYPE_ID);
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = 'FK_FUEL_ENTRY_STATION')
+    ALTER TABLE [VMaster].[TBL_FUEL_ENTRY]
+        ADD CONSTRAINT FK_FUEL_ENTRY_STATION
+        FOREIGN KEY (FUEL_STATION_ID)
+        REFERENCES [VMaster].[TBL_FUEL_STATION_MASTER] (FUEL_STATIONE_ID);
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = 'FK_FUEL_ENTRY_COUNTRY')
+    ALTER TABLE [VMaster].[TBL_FUEL_ENTRY]
+        ADD CONSTRAINT FK_FUEL_ENTRY_COUNTRY
+        FOREIGN KEY (COUNTRY_ID)
+        REFERENCES [VMaster].[TBL_COUNTRY_MASTER] (COUNTRY_ID);
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = 'FK_FUEL_ENTRY_REGION')
+    ALTER TABLE [VMaster].[TBL_FUEL_ENTRY]
+        ADD CONSTRAINT FK_FUEL_ENTRY_REGION
+        FOREIGN KEY (REGION_ID)
+        REFERENCES [VMaster].[TBL_REGION_MASTER] (REGION_ID);
+GO
+IF NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = 'FK_FUEL_ENTRY_DISTRICT')
+    ALTER TABLE [VMaster].[TBL_FUEL_ENTRY]
+        ADD CONSTRAINT FK_FUEL_ENTRY_DISTRICT
+        FOREIGN KEY (DISTRICT_ID)
+        REFERENCES [VMaster].[TBL_DISTRICT_MASTER] (DISTRICT_ID);
 GO
 
 IF NOT EXISTS (
@@ -96,6 +153,16 @@ BEGIN
         F.DRIVER_EMP_ID,
         COALESCE(NULLIF(F.DRIVER_NAME, ''), D.DRIVER_FULL_NAME) AS DRIVER_NAME,
         COALESCE(NULLIF(F.DRIVER_PHONE, ''), D.PHONE_NUMBER) AS DRIVER_PHONE,
+        F.FUEL_TYPE_ID,
+        FT.FUEL_TYPE_NAME,
+        F.FUEL_STATION_ID,
+        FS.FUEL_STATIONE_NAME AS FUEL_STATION_NAME,
+        F.COUNTRY_ID,
+        C.COUNTRY_NAME,
+        F.REGION_ID,
+        R.REGION_NAME,
+        F.DISTRICT_ID,
+        DS.DISTRICT_NAME,
         F.FUEL_LTR,
         F.STATUS,
         F.LINK_ID,
@@ -106,6 +173,11 @@ BEGIN
     FROM [VMaster].[TBL_FUEL_ENTRY] F
     LEFT JOIN [VMaster].[TBL_TRUCK_MASTER_hdr] T ON T.TRUCK_ID = F.TRUCK_ID
     LEFT JOIN [VMaster].[TBL_DRIVER_MASTER_HDR] D ON D.DRIVER_EMP_ID = F.DRIVER_EMP_ID
+    LEFT JOIN [VMaster].[TBL_FUEL_TYPE_MASTER] FT ON FT.FUEL_TYPE_ID = F.FUEL_TYPE_ID
+    LEFT JOIN [VMaster].[TBL_FUEL_STATION_MASTER] FS ON FS.FUEL_STATIONE_ID = F.FUEL_STATION_ID
+    LEFT JOIN [VMaster].[TBL_COUNTRY_MASTER] C ON C.COUNTRY_ID = F.COUNTRY_ID
+    LEFT JOIN [VMaster].[TBL_REGION_MASTER] R ON R.REGION_ID = F.REGION_ID
+    LEFT JOIN [VMaster].[TBL_DISTRICT_MASTER] DS ON DS.DISTRICT_ID = F.DISTRICT_ID
     WHERE (
             @STATUS IS NULL OR LTRIM(RTRIM(@STATUS)) = '' OR UPPER(@STATUS) = 'ALL'
             OR (LTRIM(RTRIM(@STATUS)) = '1' AND F.STATUS = 1)
@@ -130,6 +202,16 @@ BEGIN
         F.DRIVER_EMP_ID,
         COALESCE(NULLIF(F.DRIVER_NAME, ''), D.DRIVER_FULL_NAME) AS DRIVER_NAME,
         COALESCE(NULLIF(F.DRIVER_PHONE, ''), D.PHONE_NUMBER) AS DRIVER_PHONE,
+        F.FUEL_TYPE_ID,
+        FT.FUEL_TYPE_NAME,
+        F.FUEL_STATION_ID,
+        FS.FUEL_STATIONE_NAME AS FUEL_STATION_NAME,
+        F.COUNTRY_ID,
+        C.COUNTRY_NAME,
+        F.REGION_ID,
+        R.REGION_NAME,
+        F.DISTRICT_ID,
+        DS.DISTRICT_NAME,
         F.FUEL_LTR,
         F.STATUS,
         F.LINK_ID,
@@ -140,6 +222,11 @@ BEGIN
     FROM [VMaster].[TBL_FUEL_ENTRY] F
     LEFT JOIN [VMaster].[TBL_TRUCK_MASTER_hdr] T ON T.TRUCK_ID = F.TRUCK_ID
     LEFT JOIN [VMaster].[TBL_DRIVER_MASTER_HDR] D ON D.DRIVER_EMP_ID = F.DRIVER_EMP_ID
+    LEFT JOIN [VMaster].[TBL_FUEL_TYPE_MASTER] FT ON FT.FUEL_TYPE_ID = F.FUEL_TYPE_ID
+    LEFT JOIN [VMaster].[TBL_FUEL_STATION_MASTER] FS ON FS.FUEL_STATIONE_ID = F.FUEL_STATION_ID
+    LEFT JOIN [VMaster].[TBL_COUNTRY_MASTER] C ON C.COUNTRY_ID = F.COUNTRY_ID
+    LEFT JOIN [VMaster].[TBL_REGION_MASTER] R ON R.REGION_ID = F.REGION_ID
+    LEFT JOIN [VMaster].[TBL_DISTRICT_MASTER] DS ON DS.DISTRICT_ID = F.DISTRICT_ID
     WHERE F.FUEL_ENTRY_ID = @FUEL_ENTRY_ID;
 END
 GO
@@ -153,6 +240,11 @@ CREATE OR ALTER PROCEDURE [VMaster].[SAVE_FUEL_ENTRY]
     @DRIVER_NAME   VARCHAR(100)  = NULL,
     @DRIVER_PHONE  VARCHAR(50)   = NULL,
     @FUEL_LTR      DECIMAL(10,2),
+    @FUEL_TYPE_ID    INT         = NULL,
+    @FUEL_STATION_ID INT         = NULL,
+    @COUNTRY_ID      INT         = NULL,
+    @REGION_ID       INT         = NULL,
+    @DISTRICT_ID     INT         = NULL,
     @LINK_ID       INT           = NULL,
     @USER          VARCHAR(50)   = 'Admin',
     @MAC_ADDRESS   VARCHAR(50)   = 'WEB'
@@ -176,6 +268,82 @@ BEGIN
         RETURN;
     END
 
+    IF @FUEL_TYPE_ID IS NULL OR @FUEL_TYPE_ID <= 0
+    BEGIN
+        SELECT 'Error' AS STATUS, 'Fuel type is required.' AS MESSAGE, '' AS DATA;
+        RETURN;
+    END
+
+    IF NOT EXISTS (
+        SELECT 1 FROM [VMaster].[TBL_FUEL_TYPE_MASTER]
+        WHERE FUEL_TYPE_ID = @FUEL_TYPE_ID
+          AND UPPER(ISNULL(STATUS_MASTER, '')) NOT IN ('IN', 'INACTIVE')
+    )
+    BEGIN
+        SELECT 'Error' AS STATUS, 'Selected fuel type is not available.' AS MESSAGE, '' AS DATA;
+        RETURN;
+    END
+
+    IF @FUEL_STATION_ID IS NULL OR @FUEL_STATION_ID <= 0
+    BEGIN
+        SELECT 'Error' AS STATUS, 'Fuel station is required.' AS MESSAGE, '' AS DATA;
+        RETURN;
+    END
+
+    IF NOT EXISTS (
+        SELECT 1 FROM [VMaster].[TBL_FUEL_STATION_MASTER]
+        WHERE FUEL_STATIONE_ID = @FUEL_STATION_ID
+          AND UPPER(ISNULL(STATUS_MASTER, '')) NOT IN ('IN', 'INACTIVE')
+    )
+    BEGIN
+        SELECT 'Error' AS STATUS, 'Selected fuel station is not available.' AS MESSAGE, '' AS DATA;
+        RETURN;
+    END
+
+    IF @COUNTRY_ID IS NULL OR @COUNTRY_ID <= 0
+    BEGIN
+        SELECT 'Error' AS STATUS, 'Country is required.' AS MESSAGE, '' AS DATA;
+        RETURN;
+    END
+
+    IF NOT EXISTS (
+        SELECT 1 FROM [VMaster].[TBL_COUNTRY_MASTER] WHERE COUNTRY_ID = @COUNTRY_ID
+    )
+    BEGIN
+        SELECT 'Error' AS STATUS, 'Selected country is not available.' AS MESSAGE, '' AS DATA;
+        RETURN;
+    END
+
+    IF @REGION_ID IS NULL OR @REGION_ID <= 0
+    BEGIN
+        SELECT 'Error' AS STATUS, 'Region is required.' AS MESSAGE, '' AS DATA;
+        RETURN;
+    END
+
+    IF NOT EXISTS (
+        SELECT 1 FROM [VMaster].[TBL_REGION_MASTER]
+        WHERE REGION_ID = @REGION_ID AND COUNTRY_ID = @COUNTRY_ID
+    )
+    BEGIN
+        SELECT 'Error' AS STATUS, 'Selected region does not belong to the country.' AS MESSAGE, '' AS DATA;
+        RETURN;
+    END
+
+    IF @DISTRICT_ID IS NULL OR @DISTRICT_ID <= 0
+    BEGIN
+        SELECT 'Error' AS STATUS, 'District is required.' AS MESSAGE, '' AS DATA;
+        RETURN;
+    END
+
+    IF NOT EXISTS (
+        SELECT 1 FROM [VMaster].[TBL_DISTRICT_MASTER]
+        WHERE DISTRICT_ID = @DISTRICT_ID AND REGION_ID = @REGION_ID AND COUNTRY_ID = @COUNTRY_ID
+    )
+    BEGIN
+        SELECT 'Error' AS STATUS, 'Selected district does not belong to the region.' AS MESSAGE, '' AS DATA;
+        RETURN;
+    END
+
     IF @FUEL_LTR IS NULL OR @FUEL_LTR <= 0
     BEGIN
         SELECT 'Error' AS STATUS, 'Fuel quantity must be greater than 0.' AS MESSAGE, '' AS DATA;
@@ -188,12 +356,14 @@ BEGIN
     INSERT INTO [VMaster].[TBL_FUEL_ENTRY]
     (
         FUEL_DATETIME, TRUCK_ID, DRIVER_EMP_ID, DRIVER_NAME, DRIVER_PHONE, FUEL_LTR,
+        FUEL_TYPE_ID, FUEL_STATION_ID, COUNTRY_ID, REGION_ID, DISTRICT_ID,
         STATUS, LINK_ID, CREATED_BY, CREATED_DATE, CREATED_MAC_ADDRESS,
         MODIFIED_BY, MODIFIED_DATE, MODIFIED_MAC_ADDRESS
     )
     VALUES
     (
         @FUEL_DATETIME, @TRUCK_ID, @DRIVER_EMP_ID, @DRIVER_NAME, @DRIVER_PHONE, @FUEL_LTR,
+        @FUEL_TYPE_ID, @FUEL_STATION_ID, @COUNTRY_ID, @REGION_ID, @DISTRICT_ID,
         1, @LINK_ID, @USER, GETDATE(), @MAC_ADDRESS,
         @USER, GETDATE(), @MAC_ADDRESS
     );
@@ -213,6 +383,11 @@ CREATE OR ALTER PROCEDURE [VMaster].[UPDATE_FUEL_ENTRY]
     @DRIVER_NAME   VARCHAR(100)  = NULL,
     @DRIVER_PHONE  VARCHAR(50)   = NULL,
     @FUEL_LTR      DECIMAL(10,2),
+    @FUEL_TYPE_ID    INT         = NULL,
+    @FUEL_STATION_ID INT         = NULL,
+    @COUNTRY_ID      INT         = NULL,
+    @REGION_ID       INT         = NULL,
+    @DISTRICT_ID     INT         = NULL,
     @LINK_ID       INT           = NULL,
     @USER          VARCHAR(50)   = 'Admin',
     @MAC_ADDRESS   VARCHAR(50)   = 'WEB'
@@ -251,6 +426,82 @@ BEGIN
         RETURN;
     END
 
+    IF @FUEL_TYPE_ID IS NULL OR @FUEL_TYPE_ID <= 0
+    BEGIN
+        SELECT 'Error' AS STATUS, 'Fuel type is required.' AS MESSAGE, '' AS DATA;
+        RETURN;
+    END
+
+    IF NOT EXISTS (
+        SELECT 1 FROM [VMaster].[TBL_FUEL_TYPE_MASTER]
+        WHERE FUEL_TYPE_ID = @FUEL_TYPE_ID
+          AND UPPER(ISNULL(STATUS_MASTER, '')) NOT IN ('IN', 'INACTIVE')
+    )
+    BEGIN
+        SELECT 'Error' AS STATUS, 'Selected fuel type is not available.' AS MESSAGE, '' AS DATA;
+        RETURN;
+    END
+
+    IF @FUEL_STATION_ID IS NULL OR @FUEL_STATION_ID <= 0
+    BEGIN
+        SELECT 'Error' AS STATUS, 'Fuel station is required.' AS MESSAGE, '' AS DATA;
+        RETURN;
+    END
+
+    IF NOT EXISTS (
+        SELECT 1 FROM [VMaster].[TBL_FUEL_STATION_MASTER]
+        WHERE FUEL_STATIONE_ID = @FUEL_STATION_ID
+          AND UPPER(ISNULL(STATUS_MASTER, '')) NOT IN ('IN', 'INACTIVE')
+    )
+    BEGIN
+        SELECT 'Error' AS STATUS, 'Selected fuel station is not available.' AS MESSAGE, '' AS DATA;
+        RETURN;
+    END
+
+    IF @COUNTRY_ID IS NULL OR @COUNTRY_ID <= 0
+    BEGIN
+        SELECT 'Error' AS STATUS, 'Country is required.' AS MESSAGE, '' AS DATA;
+        RETURN;
+    END
+
+    IF NOT EXISTS (
+        SELECT 1 FROM [VMaster].[TBL_COUNTRY_MASTER] WHERE COUNTRY_ID = @COUNTRY_ID
+    )
+    BEGIN
+        SELECT 'Error' AS STATUS, 'Selected country is not available.' AS MESSAGE, '' AS DATA;
+        RETURN;
+    END
+
+    IF @REGION_ID IS NULL OR @REGION_ID <= 0
+    BEGIN
+        SELECT 'Error' AS STATUS, 'Region is required.' AS MESSAGE, '' AS DATA;
+        RETURN;
+    END
+
+    IF NOT EXISTS (
+        SELECT 1 FROM [VMaster].[TBL_REGION_MASTER]
+        WHERE REGION_ID = @REGION_ID AND COUNTRY_ID = @COUNTRY_ID
+    )
+    BEGIN
+        SELECT 'Error' AS STATUS, 'Selected region does not belong to the country.' AS MESSAGE, '' AS DATA;
+        RETURN;
+    END
+
+    IF @DISTRICT_ID IS NULL OR @DISTRICT_ID <= 0
+    BEGIN
+        SELECT 'Error' AS STATUS, 'District is required.' AS MESSAGE, '' AS DATA;
+        RETURN;
+    END
+
+    IF NOT EXISTS (
+        SELECT 1 FROM [VMaster].[TBL_DISTRICT_MASTER]
+        WHERE DISTRICT_ID = @DISTRICT_ID AND REGION_ID = @REGION_ID AND COUNTRY_ID = @COUNTRY_ID
+    )
+    BEGIN
+        SELECT 'Error' AS STATUS, 'Selected district does not belong to the region.' AS MESSAGE, '' AS DATA;
+        RETURN;
+    END
+
     IF @FUEL_LTR IS NULL OR @FUEL_LTR <= 0
     BEGIN
         SELECT 'Error' AS STATUS, 'Fuel quantity must be greater than 0.' AS MESSAGE, '' AS DATA;
@@ -264,6 +515,11 @@ BEGIN
         DRIVER_NAME          = @DRIVER_NAME,
         DRIVER_PHONE         = @DRIVER_PHONE,
         FUEL_LTR             = @FUEL_LTR,
+        FUEL_TYPE_ID         = @FUEL_TYPE_ID,
+        FUEL_STATION_ID      = @FUEL_STATION_ID,
+        COUNTRY_ID           = @COUNTRY_ID,
+        REGION_ID            = @REGION_ID,
+        DISTRICT_ID          = @DISTRICT_ID,
         LINK_ID              = ISNULL(@LINK_ID, LINK_ID),
         MODIFIED_BY          = @USER,
         MODIFIED_DATE        = GETDATE(),
@@ -345,7 +601,7 @@ BEGIN
     )
     VALUES
     (
-        @SUB_MENU_ID, 'Fuel', '/fuel', 'internal', '/fuel',
+        @SUB_MENU_ID, 'Refill Fuel', '/fuel', 'internal', '/fuel',
         @TRIP_SEQ + 1, 'Fuel', 'AC', 'System', GETDATE()
     );
 
@@ -369,4 +625,11 @@ BEGIN
 END
 ELSE
     PRINT 'Fuel menu link already exists or Fleet & Logistics sub menu missing.';
+GO
+
+/* Keep the existing menu label in sync with the page title. */
+UPDATE [VMaster].[TBL_LINKS_AND_PAGES]
+SET LINK_NAME = 'Refill Fuel'
+WHERE LINK_LOCATION = '/fuel'
+  AND ISNULL(LINK_NAME, '') <> 'Refill Fuel';
 GO

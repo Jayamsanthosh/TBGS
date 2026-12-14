@@ -3,9 +3,11 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
+  Eye,
   Fuel as FuelIcon,
   Pencil,
   Plus,
+  Printer,
   Search,
   Trash2,
   Truck,
@@ -23,7 +25,7 @@ import {
   type FuelEntry,
   type FuelEntryPayload,
 } from "@/lib/fuelEntrySlice";
-import { API_URL } from "@/lib/config";
+import { API_URL, asset } from "@/lib/config";
 import { useLinkPagesId } from "@/hooks/useLinkPagesId";
 import { useToast, DEFAULT_TOAST_DURATION } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
@@ -59,6 +61,37 @@ interface TruckOption {
   DRIVER_PHONE: string | null;
 }
 
+interface FuelTypeOption {
+  FUEL_TYPE_ID: number;
+  FUEL_TYPE_NAME: string;
+}
+
+interface CountryOption {
+  Country_Id: number;
+  Country_Name: string;
+}
+
+interface RegionOption {
+  REGION_ID: number;
+  REGION_NAME: string;
+  COUNTRY_ID: number;
+}
+
+interface DistrictOption {
+  District_id: number;
+  District_Name: string;
+  Region_Id: number;
+  Country_Id: number;
+}
+
+interface FuelStationOption {
+  FUEL_STATIONE_ID: number;
+  FUEL_STATIONE_NAME: string;
+  COUNTRY_ID: number | null;
+  REGION_ID: number | null;
+  DISTRICT_ID: number | null;
+}
+
 interface FuelForm {
   FUEL_DATETIME: string;
   TRUCK_ID: string;
@@ -66,6 +99,11 @@ interface FuelForm {
   DRIVER_EMP_ID: string;
   DRIVER_NAME: string;
   DRIVER_PHONE: string;
+  FUEL_TYPE_ID: string;
+  FUEL_STATION_ID: string;
+  COUNTRY_ID: string;
+  REGION_ID: string;
+  DISTRICT_ID: string;
   FUEL_LTR: string;
 }
 
@@ -139,6 +177,169 @@ const fmtLtr = (val: any): string => {
   });
 };
 
+/* Print only the fuel voucher, on a single A4 page. */
+const PRINT_STYLES = `
+  @media print {
+    html, body { margin: 0 !important; padding: 0 !important; height: auto !important; }
+    body * { min-height: 0 !important; }
+    body * { visibility: hidden; }
+    .fuel-doc-area, .fuel-doc-area * { visibility: visible; }
+    .fuel-doc-area {
+      position: absolute !important;
+      left: 0 !important;
+      top: 0 !important;
+      width: 100%;
+      margin: 0 !important;
+      padding: 0 !important;
+      border: 0 !important;
+      box-shadow: none !important;
+      -webkit-print-color-adjust: exact; print-color-adjust: exact;
+    }
+    .no-print { display: none !important; }
+    @page { size: A4; margin: 10mm; }
+
+    .fuel-doc-area { font-size: 11px; line-height: 1.25; }
+    .fuel-doc-area > * + * { margin-top: 8px !important; }
+    .fuel-doc-area header { padding-bottom: 8px !important; }
+    .fuel-doc-area header .h-24 { height: 58px !important; }
+    .fuel-doc-area header .w-52 { width: 150px !important; }
+    .fuel-doc-area header img { max-height: 50px !important; }
+    .fuel-doc-area header h1 { font-size: 18px !important; }
+    .fuel-doc-area section h2 {
+      font-size: 10px !important; letter-spacing: 0.08em !important;
+      margin: 0 !important;
+    }
+    .fuel-doc-area section > div { gap: 6px !important; padding: 8px !important; }
+    .fuel-doc-area .grid { gap: 6px !important; }
+    .fuel-doc-area .text-sm { font-size: 11px !important; }
+    .fuel-doc-area .mt-8 { margin-top: 12px !important; }
+    .fuel-doc-area .mt-6 { margin-top: 8px !important; }
+    .fuel-doc-area .h-10 { height: 28px !important; }
+  }
+`;
+
+const ViewField = ({
+  label,
+  value,
+  className = "",
+}: {
+  label: string;
+  value: any;
+  className?: string;
+}) => (
+  <div className={className}>
+    <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+      {label}
+    </p>
+    <p className="mt-0.5 break-words text-sm font-semibold text-slate-900">
+      {value === null || value === undefined || value === "" ? "—" : value}
+    </p>
+  </div>
+);
+
+function FuelVoucher({ item }: { item: FuelEntry }) {
+  const entryNo = item.FUEL_ENTRY_ID ?? item.id;
+  const printedOn = new Date().toLocaleString("en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+
+  return (
+    <div className="fuel-doc-area space-y-5 rounded-xl border border-slate-300 bg-white p-5 shadow-sm sm:p-8 print:border-0 print:p-0 print:shadow-none">
+      <header className="border-b-2 border-slate-800 pb-4">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-4">
+            <div className="flex h-24 w-52 items-center justify-center rounded border border-slate-200 bg-white p-2">
+              <img
+                src={asset("/tbgs-logo.jpg")}
+                alt="Tanzania Big Game Safaris"
+                className="max-h-20 w-auto object-contain"
+              />
+            </div>
+            <div>
+              <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-slate-500">
+                Fleet &amp; Logistics
+              </p>
+              <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+                Fuel Entry Voucher
+              </h1>
+            </div>
+          </div>
+          <div className="flex flex-col items-start gap-1.5 sm:items-end">
+            <p className="text-sm font-semibold text-slate-900">
+              {entryNo ? `FE-${String(entryNo).padStart(5, "0")}` : "—"}
+            </p>
+            <p className="text-xs text-slate-600">
+              Date: {fmtDT(item.FUEL_DATETIME)}
+            </p>
+          </div>
+        </div>
+      </header>
+
+      <section className="space-y-3">
+        <h2 className="flex items-center gap-2 border-l-4 border-slate-800 pl-2 text-xs font-bold uppercase tracking-[0.15em] text-slate-800">
+          <FuelIcon className="h-4 w-4" /> Fuel Details
+        </h2>
+        <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2 lg:grid-cols-4">
+          <ViewField label="Vehicle No" value={item.TRUCK_NO} />
+          <ViewField label="Fuel Type" value={item.FUEL_TYPE_NAME} />
+          <ViewField
+            label="Fuel Quantity"
+            value={
+              item.FUEL_LTR !== null && item.FUEL_LTR !== undefined
+                ? `${fmtLtr(item.FUEL_LTR)} Ltr`
+                : ""
+            }
+          />
+          <ViewField label="Fuel Station" value={item.FUEL_STATION_NAME} />
+          <ViewField label="Driver Name" value={item.DRIVER_NAME} />
+          <ViewField label="Driver Mobile" value={item.DRIVER_PHONE} />
+        </div>
+      </section>
+
+      <section className="space-y-3">
+        <h2 className="flex items-center gap-2 border-l-4 border-slate-800 pl-2 text-xs font-bold uppercase tracking-[0.15em] text-slate-800">
+          <Truck className="h-4 w-4" /> Location
+        </h2>
+        <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 sm:grid-cols-3">
+          <ViewField label="Country" value={item.COUNTRY_NAME} />
+          <ViewField label="Region" value={item.REGION_NAME} />
+          <ViewField label="District" value={item.DISTRICT_NAME} />
+        </div>
+      </section>
+
+      <div className="mt-8 grid grid-cols-1 gap-8 pt-2 sm:grid-cols-3">
+        <div className="text-center">
+          <div className="mx-auto h-10 w-full border-b border-slate-400" />
+          <p className="mt-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+            Driver Signature
+          </p>
+        </div>
+        <div className="text-center">
+          <div className="mx-auto h-10 w-full border-b border-slate-400" />
+          <p className="mt-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+            Fuel Station Representative
+          </p>
+        </div>
+        <div className="text-center">
+          <div className="mx-auto h-10 w-full border-b border-slate-400" />
+          <p className="mt-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+            Authorized Signature
+          </p>
+        </div>
+      </div>
+
+      <div className="mt-6 flex flex-col gap-1 border-t border-slate-300 pt-2 text-[10px] text-slate-500 sm:flex-row sm:items-center sm:justify-between">
+        <span>Tanzania Big Game Safaris · Fleet &amp; Logistics</span>
+        <span>Printed on {printedOn}</span>
+      </div>
+    </div>
+  );
+}
+
 const emptyForm = (): FuelForm => ({
   FUEL_DATETIME: nowDateTimeInput(),
   TRUCK_ID: "",
@@ -146,10 +347,13 @@ const emptyForm = (): FuelForm => ({
   DRIVER_EMP_ID: "",
   DRIVER_NAME: "",
   DRIVER_PHONE: "",
+  FUEL_TYPE_ID: "",
+  FUEL_STATION_ID: "",
+  COUNTRY_ID: "",
+  REGION_ID: "",
+  DISTRICT_ID: "",
   FUEL_LTR: "",
 });
-
-const isActive = (item: FuelEntry) => Number(item.STATUS) !== 0;
 
 export default function FuelPage() {
   const dispatch = useAppDispatch();
@@ -159,18 +363,24 @@ export default function FuelPage() {
 
   const [trucks, setTrucks] = useState<TruckOption[]>([]);
   const [trucksLoading, setTrucksLoading] = useState(true);
-  const [mode, setMode] = useState<"list" | "form">("list");
+  const [fuelTypes, setFuelTypes] = useState<FuelTypeOption[]>([]);
+  const [countries, setCountries] = useState<CountryOption[]>([]);
+  const [regions, setRegions] = useState<RegionOption[]>([]);
+  const [districts, setDistricts] = useState<DistrictOption[]>([]);
+  const [stations, setStations] = useState<FuelStationOption[]>([]);
+  const [optionsLoading, setOptionsLoading] = useState(true);
+  const [mode, setMode] = useState<"list" | "form" | "view">("list");
   const [form, setForm] = useState<FuelForm>(emptyForm);
+  const [viewItem, setViewItem] = useState<FuelEntry | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [deleteId, setDeleteId] = useState<number | null>(null);
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("ALL");
   const [pageSize, setPageSize] = useState<number | "ALL">(10);
   const [currentPage, setCurrentPage] = useState(1);
 
   useEffect(() => {
-    dispatch(fetchFuelEntries(statusFilter));
-  }, [dispatch, statusFilter]);
+    dispatch(fetchFuelEntries("1"));
+  }, [dispatch]);
 
   useEffect(() => {
     if (error) {
@@ -219,6 +429,81 @@ export default function FuelPage() {
   const selectedTruckMissing =
     !!form.TRUCK_ID && !trucks.some((truck) => String(truck.TRUCK_ID) === form.TRUCK_ID);
 
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadOptions = async () => {
+      setOptionsLoading(true);
+      try {
+        const urls = [
+          `${API_URL}/fuel-type-master/options`,
+          `${API_URL}/country-master`,
+          `${API_URL}/region-master`,
+          `${API_URL}/district-master`,
+          `${API_URL}/fuel/station-options`,
+        ];
+        const responses = await Promise.all(urls.map((url) => fetch(url)));
+        const payloads = await Promise.all(
+          responses.map((response) => response.json().catch(() => ({})))
+        );
+        if (!cancelled) {
+          setFuelTypes(payloads[0].data || []);
+          setCountries(payloads[1].data || []);
+          setRegions(payloads[2].data || []);
+          setDistricts(payloads[3].data || []);
+          setStations(payloads[4].data || []);
+        }
+      } catch (err: any) {
+        if (!cancelled) {
+          toast({
+            variant: "destructive",
+            title: "Error",
+            description: err?.message || "Failed to load fuel options",
+            duration: DEFAULT_TOAST_DURATION,
+          });
+        }
+      } finally {
+        if (!cancelled) setOptionsLoading(false);
+      }
+    };
+
+    loadOptions();
+    return () => {
+      cancelled = true;
+    };
+  }, [toast]);
+
+  const regionOptions = useMemo(
+    () =>
+      regions.filter((region) => String(region.COUNTRY_ID) === form.COUNTRY_ID),
+    [regions, form.COUNTRY_ID]
+  );
+
+  const districtOptions = useMemo(
+    () =>
+      districts.filter((district) => String(district.Region_Id) === form.REGION_ID),
+    [districts, form.REGION_ID]
+  );
+
+  const stationOptions = useMemo(() => {
+    if (form.DISTRICT_ID) {
+      return stations.filter((station) => String(station.DISTRICT_ID) === form.DISTRICT_ID);
+    }
+    if (form.REGION_ID) {
+      return stations.filter((station) => String(station.REGION_ID) === form.REGION_ID);
+    }
+    if (form.COUNTRY_ID) {
+      return stations.filter((station) => String(station.COUNTRY_ID) === form.COUNTRY_ID);
+    }
+    return stations;
+  }, [stations, form.COUNTRY_ID, form.REGION_ID, form.DISTRICT_ID]);
+
+  const selectedStationMissing =
+    !!form.FUEL_STATION_ID &&
+    !stationOptions.some(
+      (station) => String(station.FUEL_STATIONE_ID) === form.FUEL_STATION_ID
+    );
+
   const handleTruckChange = (value: string) => {
     const truck = trucks.find((item) => String(item.TRUCK_ID) === value);
     setForm((prev) => ({
@@ -230,6 +515,32 @@ export default function FuelPage() {
       DRIVER_PHONE: truck?.DRIVER_PHONE || "",
     }));
   };
+
+  /* Country -> Region -> District -> Station cascade. Selecting a parent
+     clears the child selections so stale values can never be saved. */
+  const handleCountryChange = (value: string) =>
+    setForm((prev) => ({
+      ...prev,
+      COUNTRY_ID: value,
+      REGION_ID: "",
+      DISTRICT_ID: "",
+      FUEL_STATION_ID: "",
+    }));
+
+  const handleRegionChange = (value: string) =>
+    setForm((prev) => ({
+      ...prev,
+      REGION_ID: value,
+      DISTRICT_ID: "",
+      FUEL_STATION_ID: "",
+    }));
+
+  const handleDistrictChange = (value: string) =>
+    setForm((prev) => ({
+      ...prev,
+      DISTRICT_ID: value,
+      FUEL_STATION_ID: "",
+    }));
 
   const openAdd = () => {
     setEditingId(null);
@@ -252,10 +563,21 @@ export default function FuelPage() {
       DRIVER_EMP_ID: item.DRIVER_EMP_ID ? String(item.DRIVER_EMP_ID) : "",
       DRIVER_NAME: item.DRIVER_NAME || "",
       DRIVER_PHONE: item.DRIVER_PHONE || "",
+      FUEL_TYPE_ID: item.FUEL_TYPE_ID ? String(item.FUEL_TYPE_ID) : "",
+      FUEL_STATION_ID: item.FUEL_STATION_ID ? String(item.FUEL_STATION_ID) : "",
+      COUNTRY_ID: item.COUNTRY_ID ? String(item.COUNTRY_ID) : "",
+      REGION_ID: item.REGION_ID ? String(item.REGION_ID) : "",
+      DISTRICT_ID: item.DISTRICT_ID ? String(item.DISTRICT_ID) : "",
       FUEL_LTR:
         item.FUEL_LTR !== null && item.FUEL_LTR !== undefined ? String(item.FUEL_LTR) : "",
     });
     setMode("form");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const openView = (item: FuelEntry) => {
+    setViewItem(item);
+    setMode("view");
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -278,6 +600,51 @@ export default function FuelPage() {
       return;
     }
 
+    if (!form.FUEL_TYPE_ID) {
+      toast({
+        title: "Fuel type is required",
+        variant: "destructive",
+        duration: DEFAULT_TOAST_DURATION,
+      });
+      return;
+    }
+
+    if (!form.COUNTRY_ID) {
+      toast({
+        title: "Country is required",
+        variant: "destructive",
+        duration: DEFAULT_TOAST_DURATION,
+      });
+      return;
+    }
+
+    if (!form.REGION_ID) {
+      toast({
+        title: "Region is required",
+        variant: "destructive",
+        duration: DEFAULT_TOAST_DURATION,
+      });
+      return;
+    }
+
+    if (!form.DISTRICT_ID) {
+      toast({
+        title: "District is required",
+        variant: "destructive",
+        duration: DEFAULT_TOAST_DURATION,
+      });
+      return;
+    }
+
+    if (!form.FUEL_STATION_ID) {
+      toast({
+        title: "Fuel station is required",
+        variant: "destructive",
+        duration: DEFAULT_TOAST_DURATION,
+      });
+      return;
+    }
+
     const litres = Number(form.FUEL_LTR);
     if (!Number.isFinite(litres) || litres <= 0) {
       toast({
@@ -294,6 +661,11 @@ export default function FuelPage() {
       DRIVER_EMP_ID: form.DRIVER_EMP_ID ? Number(form.DRIVER_EMP_ID) : null,
       DRIVER_NAME: form.DRIVER_NAME || null,
       DRIVER_PHONE: form.DRIVER_PHONE || null,
+      FUEL_TYPE_ID: Number(form.FUEL_TYPE_ID),
+      FUEL_STATION_ID: Number(form.FUEL_STATION_ID),
+      COUNTRY_ID: Number(form.COUNTRY_ID),
+      REGION_ID: Number(form.REGION_ID),
+      DISTRICT_ID: Number(form.DISTRICT_ID),
       FUEL_LTR: litres,
       LINK_ID: linkId || null,
       USER: "Admin",
@@ -317,7 +689,7 @@ export default function FuelPage() {
         });
       }
       resetForm();
-      dispatch(fetchFuelEntries(statusFilter));
+      dispatch(fetchFuelEntries("1"));
     } catch {
       /* the slice stores the error and the effect above shows the toast */
     }
@@ -332,7 +704,7 @@ export default function FuelPage() {
         title: result?.message || "Fuel entry deleted successfully",
         duration: DEFAULT_TOAST_DURATION,
       });
-      dispatch(fetchFuelEntries(statusFilter));
+      dispatch(fetchFuelEntries("1"));
     } catch {
       /* the slice stores the error and the effect above shows the toast */
     }
@@ -346,6 +718,11 @@ export default function FuelPage() {
         item.TRUCK_NO,
         item.DRIVER_NAME,
         item.DRIVER_PHONE,
+        item.FUEL_TYPE_NAME,
+        item.FUEL_STATION_NAME,
+        item.COUNTRY_NAME,
+        item.REGION_NAME,
+        item.DISTRICT_NAME,
         fmtDT(item.FUEL_DATETIME),
       ]
         .join(" ")
@@ -369,6 +746,33 @@ export default function FuelPage() {
     return filtered.slice(start, start + effectivePageSize);
   }, [filtered, currentPage, effectivePageSize]);
 
+  if (mode === "view" && viewItem) {
+    return (
+      <div className="space-y-4">
+        <style dangerouslySetInnerHTML={{ __html: PRINT_STYLES }} />
+
+        <div className="no-print flex flex-wrap items-center justify-between gap-3">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setViewItem(null);
+              setMode("list");
+            }}
+            className="h-9"
+          >
+            <ArrowLeft className="mr-1 h-4 w-4" /> Back
+          </Button>
+          <Button size="sm" onClick={() => window.print()} className="h-9">
+            <Printer className="mr-1 h-4 w-4" /> Print / Save PDF
+          </Button>
+        </div>
+
+        <FuelVoucher item={viewItem} />
+      </div>
+    );
+  }
+
   if (mode === "form") {
     return (
       <div>
@@ -389,10 +793,11 @@ export default function FuelPage() {
             </div>
             <div>
               <h1 className="text-2xl font-bold text-foreground">
-                {editingId ? "Edit Fuel Entry" : "Add Fuel"}
+                {editingId ? "Edit Fuel Entry" : "Refill Fuel"}
               </h1>
               <p className="text-sm text-muted-foreground">
-                Select a vehicle to auto-fill the assigned driver.
+                Pick the fuel type, location and station; the driver auto-fills
+                from the vehicle.
               </p>
             </div>
           </div>
@@ -406,25 +811,14 @@ export default function FuelPage() {
         <div className="bg-card rounded-xl border p-4 sm:p-6 shadow-sm">
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-6 gap-4">
             <div className="xl:col-span-2">
-              <Label className="text-xs">
-                Date &amp; Time <span className="text-destructive">*</span>
-              </Label>
-              <div className="flex gap-2">
-                <Input
-                  type="datetime-local"
-                  value={form.FUEL_DATETIME}
-                  onChange={(e) => setForm((prev) => ({ ...prev, FUEL_DATETIME: e.target.value }))}
-                  className="h-9 text-xs"
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="h-9 px-3 text-xs shrink-0"
-                  onClick={() => setForm((prev) => ({ ...prev, FUEL_DATETIME: nowDateTimeInput() }))}
-                >
-                  Now
-                </Button>
-              </div>
+              <Label className="text-xs">Date &amp; Time (auto)</Label>
+              <Input
+                type="datetime-local"
+                value={form.FUEL_DATETIME}
+                disabled
+                title="Set automatically and cannot be changed"
+                className="h-9 text-xs bg-muted"
+              />
             </div>
 
             <div className="xl:col-span-2">
@@ -456,6 +850,35 @@ export default function FuelPage() {
 
             <div className="xl:col-span-2">
               <Label className="text-xs">
+                Fuel Type <span className="text-destructive">*</span>
+              </Label>
+              <Select
+                value={form.FUEL_TYPE_ID}
+                onValueChange={(value) =>
+                  setForm((prev) => ({ ...prev, FUEL_TYPE_ID: value }))
+                }
+                disabled={optionsLoading}
+              >
+                <SelectTrigger className="h-9 text-xs">
+                  <SelectValue
+                    placeholder={optionsLoading ? "Loading fuel types..." : "Select fuel type"}
+                  />
+                </SelectTrigger>
+                <SelectContent>
+                  {fuelTypes.map((fuelType) => (
+                    <SelectItem
+                      key={fuelType.FUEL_TYPE_ID}
+                      value={String(fuelType.FUEL_TYPE_ID)}
+                    >
+                      {fuelType.FUEL_TYPE_NAME}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="xl:col-span-2">
+              <Label className="text-xs">
                 Fuel <span className="text-destructive">*</span>
               </Label>
               <div className="relative">
@@ -472,6 +895,127 @@ export default function FuelPage() {
                   Ltr
                 </span>
               </div>
+            </div>
+
+            <div className="xl:col-span-2">
+              <Label className="text-xs">
+                Country <span className="text-destructive">*</span>
+              </Label>
+              <Select
+                value={form.COUNTRY_ID}
+                onValueChange={handleCountryChange}
+                disabled={optionsLoading}
+              >
+                <SelectTrigger className="h-9 text-xs">
+                  <SelectValue placeholder="Select country" />
+                </SelectTrigger>
+                <SelectContent>
+                  {countries.map((country) => (
+                    <SelectItem
+                      key={country.Country_Id}
+                      value={String(country.Country_Id)}
+                    >
+                      {country.Country_Name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="xl:col-span-2">
+              <Label className="text-xs">
+                Region <span className="text-destructive">*</span>
+              </Label>
+              <Select
+                value={form.REGION_ID}
+                onValueChange={handleRegionChange}
+                disabled={optionsLoading || !form.COUNTRY_ID}
+              >
+                <SelectTrigger className="h-9 text-xs">
+                  <SelectValue
+                    placeholder={
+                      form.COUNTRY_ID ? "Select region" : "Select country first"
+                    }
+                  />
+                </SelectTrigger>
+                <SelectContent>
+                  {regionOptions.map((region) => (
+                    <SelectItem
+                      key={region.REGION_ID}
+                      value={String(region.REGION_ID)}
+                    >
+                      {region.REGION_NAME}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="xl:col-span-2">
+              <Label className="text-xs">
+                District <span className="text-destructive">*</span>
+              </Label>
+              <Select
+                value={form.DISTRICT_ID}
+                onValueChange={handleDistrictChange}
+                disabled={optionsLoading || !form.REGION_ID}
+              >
+                <SelectTrigger className="h-9 text-xs">
+                  <SelectValue
+                    placeholder={
+                      form.REGION_ID ? "Select district" : "Select region first"
+                    }
+                  />
+                </SelectTrigger>
+                <SelectContent>
+                  {districtOptions.map((district) => (
+                    <SelectItem
+                      key={district.District_id}
+                      value={String(district.District_id)}
+                    >
+                      {district.District_Name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="xl:col-span-2">
+              <Label className="text-xs">
+                Fuel Station <span className="text-destructive">*</span>
+              </Label>
+              <Select
+                value={form.FUEL_STATION_ID}
+                onValueChange={(value) =>
+                  setForm((prev) => ({ ...prev, FUEL_STATION_ID: value }))
+                }
+                disabled={optionsLoading || !form.DISTRICT_ID}
+              >
+                <SelectTrigger className="h-9 text-xs">
+                  <SelectValue
+                    placeholder={
+                      form.DISTRICT_ID
+                        ? "Select fuel station"
+                        : "Select district first"
+                    }
+                  />
+                </SelectTrigger>
+                <SelectContent>
+                  {selectedStationMissing && (
+                    <SelectItem value={form.FUEL_STATION_ID}>
+                      Station #{form.FUEL_STATION_ID}
+                    </SelectItem>
+                  )}
+                  {stationOptions.map((station) => (
+                    <SelectItem
+                      key={station.FUEL_STATIONE_ID}
+                      value={String(station.FUEL_STATIONE_ID)}
+                    >
+                      {station.FUEL_STATIONE_NAME}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
 
             <div className="xl:col-span-2">
@@ -531,9 +1075,9 @@ export default function FuelPage() {
             <FuelIcon className="w-5 h-5" />
           </div>
           <div>
-            <h1 className="text-2xl font-bold text-foreground">Fuel</h1>
+            <h1 className="text-2xl font-bold text-foreground">Refill Fuel</h1>
             <p className="text-sm text-muted-foreground">
-              Record fuel filled for trucks and review previous entries
+              Record fuel refills for trucks and review previous entries
             </p>
           </div>
         </div>
@@ -541,7 +1085,7 @@ export default function FuelPage() {
           onClick={openAdd}
           className="bg-primary text-primary-foreground hover:bg-primary/90"
         >
-          <Plus className="w-4 h-4 mr-2" /> Add Fuel
+          <Plus className="w-4 h-4 mr-2" /> Refill Fuel
         </Button>
       </div>
 
@@ -558,7 +1102,7 @@ export default function FuelPage() {
             <div className="relative w-full sm:w-56">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
               <Input
-                placeholder="Search vehicle or driver..."
+                placeholder="Search vehicle, station or location..."
                 value={search}
                 onChange={(e) => {
                   setSearch(e.target.value);
@@ -567,22 +1111,6 @@ export default function FuelPage() {
                 className="pl-9 h-9 text-xs"
               />
             </div>
-            <Select
-              value={statusFilter}
-              onValueChange={(value) => {
-                setStatusFilter(value);
-                setCurrentPage(1);
-              }}
-            >
-              <SelectTrigger className="w-32 h-9 text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="ALL">All</SelectItem>
-                <SelectItem value="1">Active</SelectItem>
-                <SelectItem value="0">Inactive</SelectItem>
-              </SelectContent>
-            </Select>
             <div className="flex items-center gap-2">
               <span className="text-xs text-muted-foreground">Show</span>
               <Select
@@ -613,7 +1141,7 @@ export default function FuelPage() {
               {[...Array(5)].map((_, index) => (
                 <div key={index} className="flex items-center space-x-4 py-4 border-b">
                   <Skeleton className="h-4 w-4" />
-                  {[...Array(6)].map((_, cell) => (
+                  {[...Array(9)].map((_, cell) => (
                     <Skeleton key={cell} className="h-4 flex-1" />
                   ))}
                 </div>
@@ -638,11 +1166,17 @@ export default function FuelPage() {
                   <th className="text-left p-3 font-semibold text-muted-foreground uppercase text-xs">
                     Driver Number
                   </th>
-                  <th className="text-right p-3 font-semibold text-muted-foreground uppercase text-xs">
-                    Fuel (Ltr)
+                  <th className="text-left p-3 font-semibold text-muted-foreground uppercase text-xs">
+                    Fuel Type
                   </th>
                   <th className="text-left p-3 font-semibold text-muted-foreground uppercase text-xs">
-                    Status
+                    Fuel Station
+                  </th>
+                  <th className="text-left p-3 font-semibold text-muted-foreground uppercase text-xs">
+                    Location
+                  </th>
+                  <th className="text-right p-3 font-semibold text-muted-foreground uppercase text-xs">
+                    Fuel (Ltr)
                   </th>
                 </tr>
               </thead>
@@ -653,28 +1187,31 @@ export default function FuelPage() {
                     className="border-b hover:bg-muted/30 transition-colors"
                   >
                     <td className="p-3">
-                      {isActive(item) ? (
-                        <div className="flex gap-2">
-                          <button
-                            onClick={() => startEdit(item)}
-                            className="p-1.5 rounded hover:bg-muted transition-colors"
-                            title="Edit fuel entry"
-                          >
-                            <Pencil className="w-4 h-4 text-muted-foreground" />
-                          </button>
-                          <button
-                            onClick={() =>
-                              setDeleteId(Number(item.FUEL_ENTRY_ID ?? item.id))
-                            }
-                            className="p-1.5 rounded hover:bg-destructive/10 transition-colors"
-                            title="Delete fuel entry"
-                          >
-                            <Trash2 className="w-4 h-4 text-destructive" />
-                          </button>
-                        </div>
-                      ) : (
-                        <span className="text-xs text-muted-foreground">—</span>
-                      )}
+                      <div className="flex gap-2">
+                        <button
+                          onClick={() => openView(item)}
+                          className="p-1.5 rounded hover:bg-muted transition-colors"
+                          title="View fuel voucher"
+                        >
+                          <Eye className="w-4 h-4 text-muted-foreground" />
+                        </button>
+                        <button
+                          onClick={() => startEdit(item)}
+                          className="p-1.5 rounded hover:bg-muted transition-colors"
+                          title="Edit fuel entry"
+                        >
+                          <Pencil className="w-4 h-4 text-muted-foreground" />
+                        </button>
+                        <button
+                          onClick={() =>
+                            setDeleteId(Number(item.FUEL_ENTRY_ID ?? item.id))
+                          }
+                          className="p-1.5 rounded hover:bg-destructive/10 transition-colors"
+                          title="Delete fuel entry"
+                        >
+                          <Trash2 className="w-4 h-4 text-destructive" />
+                        </button>
+                      </div>
                     </td>
                     <td className="p-3 text-xs whitespace-nowrap">{fmtDT(item.FUEL_DATETIME)}</td>
                     <td className="p-3">
@@ -685,26 +1222,21 @@ export default function FuelPage() {
                     </td>
                     <td className="p-3">{item.DRIVER_NAME || "—"}</td>
                     <td className="p-3 text-xs">{item.DRIVER_PHONE || "—"}</td>
+                    <td className="p-3 text-xs">{item.FUEL_TYPE_NAME || "—"}</td>
+                    <td className="p-3 text-xs">{item.FUEL_STATION_NAME || "—"}</td>
+                    <td className="p-3 text-xs">
+                      {[item.COUNTRY_NAME, item.REGION_NAME, item.DISTRICT_NAME]
+                        .filter(Boolean)
+                        .join(" / ") || "—"}
+                    </td>
                     <td className="p-3 text-right font-semibold tabular-nums">
                       {fmtLtr(item.FUEL_LTR)}
-                    </td>
-                    <td className="p-3">
-                      <Badge
-                        variant="outline"
-                        className={`${
-                          isActive(item)
-                            ? "bg-green-500/10 text-green-600 border-green-200"
-                            : "bg-red-500/10 text-red-600 border-red-200"
-                        } px-2 py-0.5 text-[10px] uppercase font-bold`}
-                      >
-                        {isActive(item) ? "Active" : "Inactive"}
-                      </Badge>
                     </td>
                   </tr>
                 ))}
                 {paginated.length === 0 && (
                   <tr>
-                    <td colSpan={7} className="p-8 text-center text-muted-foreground">
+                    <td colSpan={9} className="p-8 text-center text-muted-foreground">
                       <div className="flex flex-col items-center gap-2">
                         <FuelIcon className="w-8 h-8 text-muted-foreground/40" />
                         <p>No fuel entries found</p>

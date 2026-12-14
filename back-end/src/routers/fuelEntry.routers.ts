@@ -2,6 +2,7 @@ import { Router } from "express";
 import {
   getAllFuelEntries,
   getFuelTruckOptions,
+  getFuelStationOptions,
   getFuelEntryById,
   saveFuelEntry,
   updateFuelEntry,
@@ -11,6 +12,7 @@ import {
 const router = Router();
 
 router.get("/truck-options", getFuelTruckOptions);
+router.get("/station-options", getFuelStationOptions);
 router.get("/", getAllFuelEntries);
 router.get("/:id", getFuelEntryById);
 

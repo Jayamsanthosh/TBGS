@@ -11,6 +11,11 @@ export interface FuelEntryData {
   DRIVER_NAME?: string | null;
   DRIVER_PHONE?: string | null;
   FUEL_LTR?: number | string | null;
+  FUEL_TYPE_ID?: number | null;
+  FUEL_STATION_ID?: number | null;
+  COUNTRY_ID?: number | null;
+  REGION_ID?: number | null;
+  DISTRICT_ID?: number | null;
   STATUS?: number | null;
   LINK_ID?: number | null;
   USER?: string;
@@ -52,6 +57,31 @@ const resolveDriverForTruck = async (truckId?: number | string | null) => {
 
   const trucks = await getTruckTripTruckOptionsService();
   return trucks.find((truck: any) => Number(truck.TRUCK_ID) === id) || null;
+};
+
+/* Active fuel stations with their location ids, used by the Fuel page
+   dropdown so the selected station can be filtered by country/region/district. */
+export const getFuelStationOptionsService = async () => {
+  const pool = getPool();
+  if (!pool) throw new Error("Database not connected");
+
+  try {
+    const result = await pool.request().query(`
+      SELECT
+        FUEL_STATIONE_ID,
+        FUEL_STATIONE_NAME,
+        COUNTRY_ID,
+        REGION_ID,
+        DISTRICT_ID
+      FROM [VMaster].[TBL_FUEL_STATION_MASTER]
+      WHERE UPPER(ISNULL(STATUS_MASTER, '')) NOT IN ('IN', 'INACTIVE')
+      ORDER BY FUEL_STATIONE_NAME
+    `);
+    return result.recordset || [];
+  } catch (error) {
+    console.error("Fuel station options query error:", error);
+    throw error;
+  }
 };
 
 export const getAllFuelEntriesService = async (filters: {
@@ -113,6 +143,11 @@ export const saveFuelEntryService = async (data: FuelEntryData) => {
       .input("DRIVER_NAME", sql.VarChar(100), driver?.DRIVER_NAME || data.DRIVER_NAME || null)
       .input("DRIVER_PHONE", sql.VarChar(50), driver?.DRIVER_PHONE || data.DRIVER_PHONE || null)
       .input("FUEL_LTR", sql.Decimal(10, 2), toDecimal(data.FUEL_LTR))
+      .input("FUEL_TYPE_ID", sql.Int, toInt(data.FUEL_TYPE_ID))
+      .input("FUEL_STATION_ID", sql.Int, toInt(data.FUEL_STATION_ID))
+      .input("COUNTRY_ID", sql.Int, toInt(data.COUNTRY_ID))
+      .input("REGION_ID", sql.Int, toInt(data.REGION_ID))
+      .input("DISTRICT_ID", sql.Int, toInt(data.DISTRICT_ID))
       .input("LINK_ID", sql.Int, toInt(data.LINK_ID))
       .input("USER", sql.VarChar(50), data.USER || "Admin")
       .input("MAC_ADDRESS", sql.VarChar(50), data.MAC_ADDRESS || "WEB")
@@ -149,6 +184,11 @@ export const updateFuelEntryService = async (data: FuelEntryData) => {
       .input("DRIVER_NAME", sql.VarChar(100), driver?.DRIVER_NAME || data.DRIVER_NAME || null)
       .input("DRIVER_PHONE", sql.VarChar(50), driver?.DRIVER_PHONE || data.DRIVER_PHONE || null)
       .input("FUEL_LTR", sql.Decimal(10, 2), toDecimal(data.FUEL_LTR))
+      .input("FUEL_TYPE_ID", sql.Int, toInt(data.FUEL_TYPE_ID))
+      .input("FUEL_STATION_ID", sql.Int, toInt(data.FUEL_STATION_ID))
+      .input("COUNTRY_ID", sql.Int, toInt(data.COUNTRY_ID))
+      .input("REGION_ID", sql.Int, toInt(data.REGION_ID))
+      .input("DISTRICT_ID", sql.Int, toInt(data.DISTRICT_ID))
       .input("LINK_ID", sql.Int, toInt(data.LINK_ID))
       .input("USER", sql.VarChar(50), data.USER || "Admin")
       .input("MAC_ADDRESS", sql.VarChar(50), data.MAC_ADDRESS || "WEB")
