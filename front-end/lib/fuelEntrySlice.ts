@@ -10,6 +10,16 @@ export interface FuelEntry {
   DRIVER_EMP_ID?: number | null;
   DRIVER_NAME?: string | null;
   DRIVER_PHONE?: string | null;
+  FUEL_TYPE_ID?: number | null;
+  FUEL_TYPE_NAME?: string | null;
+  FUEL_STATION_ID?: number | null;
+  FUEL_STATION_NAME?: string | null;
+  COUNTRY_ID?: number | null;
+  COUNTRY_NAME?: string | null;
+  REGION_ID?: number | null;
+  REGION_NAME?: string | null;
+  DISTRICT_ID?: number | null;
+  DISTRICT_NAME?: string | null;
   FUEL_LTR?: number | string;
   STATUS?: number;
   LINK_ID?: number | null;
@@ -27,6 +37,11 @@ export interface FuelEntryPayload {
   DRIVER_EMP_ID?: number | string | null;
   DRIVER_NAME?: string | null;
   DRIVER_PHONE?: string | null;
+  FUEL_TYPE_ID?: number | string | null;
+  FUEL_STATION_ID?: number | string | null;
+  COUNTRY_ID?: number | string | null;
+  REGION_ID?: number | string | null;
+  DISTRICT_ID?: number | string | null;
   FUEL_LTR?: number | string | null;
   LINK_ID?: number | null;
   STATUS?: number | null;

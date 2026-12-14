@@ -3,6 +3,7 @@ import { identityFrom } from "../utils/identity";
 import {
   getAllFuelEntriesService,
   getFuelEntryByIdService,
+  getFuelStationOptionsService,
   saveFuelEntryService,
   updateFuelEntryService,
   deleteFuelEntryService,
@@ -34,6 +35,31 @@ const validate = (data: FuelEntryData): string | null => {
     return "Truck is required";
   }
 
+  const fuelTypeId = num(data.FUEL_TYPE_ID);
+  if (fuelTypeId === null || !Number.isInteger(fuelTypeId) || fuelTypeId <= 0) {
+    return "Fuel type is required";
+  }
+
+  const fuelStationId = num(data.FUEL_STATION_ID);
+  if (fuelStationId === null || !Number.isInteger(fuelStationId) || fuelStationId <= 0) {
+    return "Fuel station is required";
+  }
+
+  const countryId = num(data.COUNTRY_ID);
+  if (countryId === null || !Number.isInteger(countryId) || countryId <= 0) {
+    return "Country is required";
+  }
+
+  const regionId = num(data.REGION_ID);
+  if (regionId === null || !Number.isInteger(regionId) || regionId <= 0) {
+    return "Region is required";
+  }
+
+  const districtId = num(data.DISTRICT_ID);
+  if (districtId === null || !Number.isInteger(districtId) || districtId <= 0) {
+    return "District is required";
+  }
+
   const litres = num(data.FUEL_LTR);
   if (litres === null || litres <= 0) {
     return "Fuel quantity must be greater than 0";
@@ -43,6 +69,16 @@ const validate = (data: FuelEntryData): string | null => {
   }
 
   return null;
+};
+
+export const getFuelStationOptions = async (_req: Request, res: Response): Promise<void> => {
+  try {
+    const items = await getFuelStationOptionsService();
+    res.json({ success: true, count: items.length, data: items });
+  } catch (error: any) {
+    console.error("GetFuelStationOptions error:", error);
+    res.status(statusFor(error)).json({ success: false, message: error?.message || "Internal server error" });
+  }
 };
 
 export const getFuelTruckOptions = async (_req: Request, res: Response): Promise<void> => {
