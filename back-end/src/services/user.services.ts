@@ -92,6 +92,15 @@ export const saveUserInfoService = async (user: UserData) => {
     const loginId = user.LOGIN_ID ? Number(user.LOGIN_ID) : 0;
     const empId = user.EMP_ID && String(user.EMP_ID).trim() !== "" ? Number(user.EMP_ID) : null;
 
+    /* LOGIN_USER compares PASSWORD = @PASSWORD, so an account saved without
+       one can never sign in.  Refuse it here with a readable message instead
+       of creating a permanently locked user. */
+    if (!user.PASSWORD || String(user.PASSWORD).trim() === "") {
+      const error = new Error("Password is required for a new user") as Error & { httpStatus?: number };
+      error.httpStatus = 400;
+      throw error;
+    }
+
     const result = await pool
       .request()
       .input("LOGIN_ID", sql.Int, loginId)

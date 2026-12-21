@@ -37,6 +37,13 @@ export interface TruckTripGridData {
   TO_LOCATION_NAME?: string;
   DESTINATION?: string;
   PURPOSE?: string;
+  CONSIGNMENT_NO?: string | null;
+  CUSTOMER_NAME?: string | null;
+  CONSIGNEE_NAME?: string | null;
+  CONSIGNEE_PHONE?: string | null;
+  CONSIGNEE_ADDRESS?: string | null;
+  EXPECTED_DELIVERY?: string | null;
+  CONSIGNMENT_STATUS?: string | null;
   OUT_TIME?: string;
   OUT_ODOMETER?: any;
   OUT_FUEL_LEVEL?: any;

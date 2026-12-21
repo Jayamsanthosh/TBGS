@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import { identityFrom } from "../utils/identity";
+import { truckServiceScopeEmpId } from "../middlewares/fleetManage.middleware";
 import {
   getAllTruckServiceJobCardsService,
   getTruckServiceJobCardHdrService,
@@ -10,6 +11,7 @@ import {
   saveTruckServiceJobCardDtlService,
   updateTruckServiceJobCardDtlService,
   deleteTruckServiceJobCardDtlService,
+  updateTruckServiceJobCardDtlSerialService,
   submitTruckServiceJobCardService,
   approveTruckServiceJobCardService,
   rejectTruckServiceJobCardService,
@@ -19,9 +21,14 @@ import {
   getTruckServiceEmployeeOptionsService,
   getTruckServiceTypesService,
   getTruckServiceInstalledProductsService,
+  getTruckServiceJobCardPhotosService,
+  getTruckServiceJobCardPhotoService,
+  saveTruckServiceJobCardPhotoService,
+  deleteTruckServiceJobCardPhotoService,
   type TruckServiceJobCardHdrData,
   type TruckServiceJobCardDtlData,
   type TruckServiceCompleteData,
+  type TruckServiceJobCardPhotoData,
 } from "../services/truckService.services";
 
 const APPROVER_ROLES = new Set([
@@ -39,7 +46,7 @@ const num = (value: any): number | null => {
 
 const statusFor = (error: any): number => {
   const message = String(error?.message || "");
-  if (/cannot be (edited|deleted|completed)|only a (draft|pending|approved)|only an approved|only a pending/i.test(message)) {
+  if (/cannot be (edited|deleted|completed|entered|modified)|only a (draft|pending|approved)|only an approved|only a pending|can only be/i.test(message)) {
     return 403;
   }
   if (/not found/i.test(message)) return 404;
@@ -75,12 +82,19 @@ const validateDtl = (data: TruckServiceJobCardDtlData): string | null => {
     return "Product is required";
   }
 
-  const amount = num(data.PRODUCT_AMOUNT);
-  if (amount !== null && amount < 0) return "Product amount cannot be negative";
+  const amount = num(data.TOTAL_AMOUNT ?? data.PRODUCT_AMOUNT);
+  if (amount !== null && amount < 0) return "Total amount cannot be negative";
 
-  const oldSerial = String(data.OLD_SERIAL_NO || "").trim();
-  const newSerial = String(data.NEW_SERIAL_NO || "").trim();
-  if (!oldSerial && !newSerial) return "Old or new serial number is required";
+  const qty = num(data.REQUIRED_QUANTITY);
+  if (qty !== null && (qty < 0 || !Number.isInteger(qty))) {
+    return "Required quantity must be a non-negative whole number";
+  }
+
+  const estPrice = num(data.ESTIMATED_PRICE);
+  if (estPrice !== null && estPrice < 0) return "Estimated price cannot be negative";
+
+  const stock = num(data.AVAILABLE_STOCK);
+  if (stock !== null && stock < 0) return "Available stock cannot be negative";
   return null;
 };
 
@@ -110,6 +124,7 @@ export const getAllTruckServiceJobCards = async (
       fromDate: req.query.from as string | undefined,
       toDate: req.query.to as string | undefined,
       search: req.query.search as string | undefined,
+      empId: truckServiceScopeEmpId(req),
     });
     res.json({ success: true, count: items.length, data: items });
   } catch (error: any) {
@@ -128,7 +143,7 @@ export const getTruckServiceJobCardHdr = async (
   }
 
   try {
-    const item = await getTruckServiceJobCardHdrService(jcNo);
+    const item = await getTruckServiceJobCardHdrService(jcNo, truckServiceScopeEmpId(req));
     if (!item) {
       res.status(404).json({ success: false, message: "Job card not found" });
       return;
@@ -150,6 +165,13 @@ export const getTruckServiceJobCardDtls = async (
   }
 
   try {
+    /* Scoped header check first: lines of someone else's job card must not be
+       readable by guessing the job card number. */
+    const hdr = await getTruckServiceJobCardHdrService(jcNo, truckServiceScopeEmpId(req));
+    if (!hdr) {
+      res.status(404).json({ success: false, message: "Job card not found" });
+      return;
+    }
     const items = await getTruckServiceJobCardDtlsService(jcNo);
     res.json({ success: true, count: items.length, data: items });
   } catch (error: any) {
@@ -378,6 +400,38 @@ export const updateTruckServiceJobCardDtl = async (
   }
 };
 
+export const updateTruckServiceJobCardDtlSerial = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  const id = Number(req.params.id);
+  const identity = identityFrom(req);
+  const oldSerial = String(req.body?.OLD_SERIAL_NO ?? "").trim();
+  const newSerial = String(req.body?.NEW_SERIAL_NO ?? "").trim();
+
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ success: false, message: "Product change id is required" });
+    return;
+  }
+  if (oldSerial.length > 100 || newSerial.length > 100) {
+    res.status(400).json({ success: false, message: "Serial number cannot exceed 100 characters" });
+    return;
+  }
+
+  try {
+    const result = await updateTruckServiceJobCardDtlSerialService(
+      id,
+      oldSerial || null,
+      newSerial || null,
+      identity.USER || "Admin",
+      identity.MAC_ADDRESS || "WEB"
+    );
+    res.json({ success: true, message: result.message });
+  } catch (error: any) {
+    fail(res, error, "Failed to save serial numbers");
+  }
+};
+
 export const deleteTruckServiceJobCardDtl = async (
   req: Request,
   res: Response
@@ -508,5 +562,147 @@ export const completeTruckServiceJobCard = async (
     res.json({ success: true, message: result.message });
   } catch (error: any) {
     fail(res, error, "Failed to complete service");
+  }
+};
+
+/* ------------------------------------------------------------------ */
+/* Before / After Service Photos                                       */
+/* ------------------------------------------------------------------ */
+
+const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
+
+const photoContentExceedsLimit = (
+  data: TruckServiceJobCardPhotoData["CONTENT_DATA"]
+): boolean => {
+  if (typeof data === "string" && data !== "") {
+    const base64 = data.includes(",") ? data.split(",")[1] : data;
+    return Math.floor((base64.length * 3) / 4) > MAX_PHOTO_BYTES;
+  }
+  if (Buffer.isBuffer(data)) return data.length > MAX_PHOTO_BYTES;
+  return false;
+};
+
+export const getTruckServiceJobCardPhotos = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  const jcNo = String(req.query.jcNo || "").trim();
+  if (!jcNo) {
+    res.status(400).json({ success: false, message: "Job Card No is required" });
+    return;
+  }
+
+  try {
+    /* Scoped header check first: photos of someone else's job card must not
+       be readable by guessing the job card number. */
+    const hdr = await getTruckServiceJobCardHdrService(jcNo, truckServiceScopeEmpId(req));
+    if (!hdr) {
+      res.status(404).json({ success: false, message: "Job card not found" });
+      return;
+    }
+    const items = await getTruckServiceJobCardPhotosService(jcNo);
+    res.json({ success: true, count: items.length, data: items });
+  } catch (error: any) {
+    fail(res, error, "Failed to fetch service photos");
+  }
+};
+
+export const getTruckServiceJobCardPhoto = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  const sno = Number(req.params.sno);
+  if (!Number.isInteger(sno) || sno <= 0) {
+    res.status(400).json({ success: false, message: "A valid photo id is required" });
+    return;
+  }
+
+  try {
+    const photo = await getTruckServiceJobCardPhotoService(sno);
+    if (!photo) {
+      res.status(404).json({ success: false, message: "Photo not found" });
+      return;
+    }
+    const hdr = await getTruckServiceJobCardHdrService(
+      String(photo.JC_NO || ""),
+      truckServiceScopeEmpId(req)
+    );
+    if (!hdr) {
+      res.status(404).json({ success: false, message: "Photo not found" });
+      return;
+    }
+    res.json({ success: true, data: photo });
+  } catch (error: any) {
+    fail(res, error, "Failed to fetch service photo");
+  }
+};
+
+export const saveTruckServiceJobCardPhoto = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  const data: TruckServiceJobCardPhotoData = req.body || {};
+  const identity = identityFrom(req);
+
+  if (!String(data.JC_NO || "").trim()) {
+    res.status(400).json({ success: false, message: "Job Card No is required" });
+    return;
+  }
+  const photoType = String(data.PHOTO_TYPE || "").trim().toUpperCase();
+  if (photoType !== "BEFORE" && photoType !== "AFTER") {
+    res.status(400).json({ success: false, message: "Photo type must be BEFORE or AFTER" });
+    return;
+  }
+  if (!String(data.FILE_NAME || "").trim()) {
+    res.status(400).json({ success: false, message: "File name is required" });
+    return;
+  }
+  if (!data.CONTENT_DATA) {
+    res.status(400).json({ success: false, message: "Photo file is required" });
+    return;
+  }
+  if (photoContentExceedsLimit(data.CONTENT_DATA)) {
+    res.status(413).json({ success: false, message: "Photo exceeds the 10 MB upload limit" });
+    return;
+  }
+
+  try {
+    const result = await saveTruckServiceJobCardPhotoService({
+      ...data,
+      PHOTO_TYPE: photoType,
+      USER: identity.USER || data.USER || "Admin",
+      MAC_ADDRESS: identity.MAC_ADDRESS || "WEB",
+    });
+    res.json({
+      success: true,
+      message: result.message,
+      sno: result.SNO,
+      data: result.SNO,
+    });
+  } catch (error: any) {
+    fail(res, error, "Failed to upload photo");
+  }
+};
+
+export const deleteTruckServiceJobCardPhoto = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  const sno = Number(req.params.sno);
+  if (!Number.isInteger(sno) || sno <= 0) {
+    res.status(400).json({ success: false, message: "A valid photo id is required" });
+    return;
+  }
+  const identity = identityFrom(req);
+
+  try {
+    const result = await deleteTruckServiceJobCardPhotoService(
+      sno,
+      identity.USER || "Admin",
+      identity.MAC_ADDRESS || "WEB"
+    );
+    res.json({ success: true, message: result.message });
+  } catch (error: any) {
+    fail(res, error, "Failed to remove photo");
   }
 };

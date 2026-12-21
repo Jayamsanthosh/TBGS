@@ -1,8 +1,10 @@
 import { Request, Response } from "express";
 import { identityFrom } from "../utils/identity";
+import { fleetScopeEmpId } from "../middlewares/fleetManage.middleware";
 import {
   getAllTruckTripsService,
   getTruckTripTruckOptionsService,
+  getTruckTripConsignmentOptionsService,
   getTruckTripHdrService,
   getTruckTripDtlsService,
   saveTruckTripService,
@@ -23,6 +25,21 @@ const num = (value: any): number | null => {
   const n = Number(value);
   return Number.isFinite(n) ? n : null;
 };
+
+/* A trip has a saved outward movement only when all three outward readings
+   are persisted. Inward cannot be recorded until then. */
+const hasCompleteOutward = (hdr: any): boolean =>
+  Boolean(hdr?.OUT_TIME) &&
+  num(hdr?.OUT_ODOMETER) !== null &&
+  num(hdr?.OUT_FUEL_LEVEL) !== null;
+
+const hasInwardPayload = (data: TruckTripHdrData): boolean =>
+  Boolean(data.IN_TIME) ||
+  num(data.IN_ODOMETER) !== null ||
+  num(data.IN_FUEL_LEVEL) !== null;
+
+const OUTWARD_FIRST_MESSAGE =
+  "Record and save the outward movement first. Inward can be entered only after the outward exists for this truck and consignment.";
 
 /* Submitted records are locked in the stored procedures. The proc returns a
    plain error row, so raise the HTTP status to 403 when the message is a lock. */
@@ -91,6 +108,7 @@ export const getAllTruckTrips = async (req: Request, res: Response): Promise<voi
       truckId: req.query.truckId as string | undefined,
       fromDate: req.query.from as string | undefined,
       toDate: req.query.to as string | undefined,
+      empId: fleetScopeEmpId(req),
     });
     res.json({ success: true, count: items.length, data: items });
   } catch (error: any) {
@@ -109,6 +127,22 @@ export const getTruckTripTruckOptions = async (_req: Request, res: Response): Pr
   }
 };
 
+export const getTruckTripConsignmentOptions = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  try {
+    const items = await getTruckTripConsignmentOptionsService(
+      req.query.tripNo ? String(req.query.tripNo).trim() : undefined,
+      fleetScopeEmpId(req)
+    );
+    res.json({ success: true, count: items.length, data: items });
+  } catch (error: any) {
+    console.error("GetTruckTripConsignmentOptions error:", error);
+    res.status(statusFor(error)).json({ success: false, message: error?.message || "Internal server error" });
+  }
+};
+
 export const getTruckTripHdr = async (req: Request, res: Response): Promise<void> => {
   const tripNo = String(req.query.tripNo || "").trim();
   if (!tripNo) {
@@ -117,7 +151,7 @@ export const getTruckTripHdr = async (req: Request, res: Response): Promise<void
   }
 
   try {
-    const item = await getTruckTripHdrService(tripNo);
+    const item = await getTruckTripHdrService(tripNo, fleetScopeEmpId(req));
     if (!item) {
       res.status(404).json({ success: false, message: "Truck trip not found" });
       return;
@@ -137,6 +171,13 @@ export const getTruckTripDtls = async (req: Request, res: Response): Promise<voi
   }
 
   try {
+    /* The header lookup is scoped, so a non-manager can only read the lines of
+       a trip that is assigned to them; guessing another trip number returns 404. */
+    const hdr = await getTruckTripHdrService(tripNo, fleetScopeEmpId(req));
+    if (!hdr) {
+      res.status(404).json({ success: false, message: "Truck trip not found" });
+      return;
+    }
     const items = await getTruckTripDtlsService(tripNo);
     res.json({ success: true, count: items.length, data: items });
   } catch (error: any) {
@@ -152,6 +193,12 @@ export const saveTruckTrip = async (req: Request, res: Response): Promise<void> 
   const invalid = validateHdr(data);
   if (invalid) {
     res.status(400).json({ success: false, message: invalid });
+    return;
+  }
+
+  /* Outward-first: a brand-new trip cannot record inward in the same request. */
+  if (hasInwardPayload(data)) {
+    res.status(400).json({ success: false, message: OUTWARD_FIRST_MESSAGE });
     return;
   }
 
@@ -187,6 +234,36 @@ export const updateTruckTrip = async (req: Request, res: Response): Promise<void
   }
 
   try {
+    const existing = await getTruckTripHdrService(tripNo);
+
+    /* The outward movement belongs to a specific truck and consignment, so
+       neither can be swapped once the outward has been saved. */
+    if (existing && hasCompleteOutward(existing)) {
+      const truckChanged = String(existing.TRUCK_ID ?? "") !== String(data.TRUCK_ID ?? "");
+      const consignmentChanged =
+        String(existing.CONSIGNMENT_NO || "") !== String(data.CONSIGNMENT_NO || "");
+      if (truckChanged || consignmentChanged) {
+        res.status(400).json({
+          success: false,
+          message: "Truck and consignment cannot be changed after the outward movement is saved.",
+        });
+        return;
+      }
+    }
+
+    /* Outward-first: inward may only be added once this trip's truck and
+       consignment already have a saved outward movement. */
+    if (hasInwardPayload(data)) {
+      if (!existing) {
+        res.status(404).json({ success: false, message: "Truck trip not found" });
+        return;
+      }
+      if (!hasCompleteOutward(existing)) {
+        res.status(400).json({ success: false, message: OUTWARD_FIRST_MESSAGE });
+        return;
+      }
+    }
+
     const result = await updateTruckTripService({
       ...data,
       TRIP_NO: tripNo,
@@ -233,6 +310,19 @@ export const saveTruckTripDtl = async (req: Request, res: Response): Promise<voi
   }
 
   try {
+    /* Inward product lines require a saved outward for the trip. */
+    if (String(data.MOVEMENT_TYPE || "").toUpperCase() === "IN") {
+      const hdr = await getTruckTripHdrService(String(data.TRIP_NO), fleetScopeEmpId(req));
+      if (!hdr) {
+        res.status(404).json({ success: false, message: "Truck trip not found" });
+        return;
+      }
+      if (!hasCompleteOutward(hdr)) {
+        res.status(400).json({ success: false, message: OUTWARD_FIRST_MESSAGE });
+        return;
+      }
+    }
+
     const result = await saveTruckTripDtlService({
       ...data,
       MOVEMENT_TYPE: String(data.MOVEMENT_TYPE).toUpperCase(),
@@ -263,6 +353,19 @@ export const updateTruckTripDtl = async (req: Request, res: Response): Promise<v
   }
 
   try {
+    /* Inward product lines can be changed only once the outward exists. */
+    if (String(data.MOVEMENT_TYPE || "").toUpperCase() === "IN" && data.TRIP_NO) {
+      const hdr = await getTruckTripHdrService(String(data.TRIP_NO), fleetScopeEmpId(req));
+      if (!hdr) {
+        res.status(404).json({ success: false, message: "Truck trip not found" });
+        return;
+      }
+      if (!hasCompleteOutward(hdr)) {
+        res.status(400).json({ success: false, message: OUTWARD_FIRST_MESSAGE });
+        return;
+      }
+    }
+
     const result = await updateTruckTripDtlService({
       ...data,
       TRIP_DTL_ID: id,

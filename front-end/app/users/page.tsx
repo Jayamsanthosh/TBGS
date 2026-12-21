@@ -67,7 +67,12 @@ export default function UsersPage() {
   const fields: MasterField[] = useMemo(() => [
     { key: "EMP_ID", label: "Employee ID", type: "employee", placeholder: "Select Employee ID" },
     { key: "LOGIN_NAME", label: "Login Name", type: "text", required: true, placeholder: "johndoe" },
-    { key: "PASSWORD", label: "Password", type: "password", placeholder: "Leave blank to keep current" },
+    { key: "PASSWORD", label: "Password", type: "password", placeholder: "Leave blank to keep current", validate: (value: any, form?: Record<string, any>) => {
+      const isEdit = Boolean(form?.LOGIN_ID || form?.id);
+      if (!isEdit && !String(value ?? "").trim()) return "Password is required for a new user";
+      if (String(value ?? "").length > 100) return "Password must be 100 characters or fewer";
+      return undefined;
+    } },
     { key: "ROLE", label: "Role", type: "select", required: true, options: roleOptions, placeholder: "Select a role" },
     { key: "MOBILE_NO", label: "Mobile No", type: "text", placeholder: "+255 700 000 000", formatter: formatTanzaniaPhone, storageFormatter: cleanPhoneForStorage, validate: (value: any) => {
       const v = String(value ?? "");

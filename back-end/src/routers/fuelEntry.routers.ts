@@ -8,6 +8,7 @@ import {
   updateFuelEntry,
   deleteFuelEntry,
 } from "../controllers/fuelEntry.controller";
+import { requireFleetManage } from "../middlewares/fleetManage.middleware";
 
 const router = Router();
 
@@ -16,8 +17,8 @@ router.get("/station-options", getFuelStationOptions);
 router.get("/", getAllFuelEntries);
 router.get("/:id", getFuelEntryById);
 
-router.post("/", saveFuelEntry);
-router.put("/:id", updateFuelEntry);
-router.delete("/:id", deleteFuelEntry);
+router.post("/", requireFleetManage, saveFuelEntry);
+router.put("/:id", requireFleetManage, updateFuelEntry);
+router.delete("/:id", requireFleetManage, deleteFuelEntry);
 
 export default router;
