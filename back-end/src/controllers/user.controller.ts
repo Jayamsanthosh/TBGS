@@ -51,7 +51,7 @@ export const saveUser = async (req: Request, res: Response): Promise<void> => {
     res.json({ success: true, message: result?.message || "User saved successfully" });
   } catch (error: any) {
     console.error("SaveUser error:", error?.message || error);
-    res.status(500).json({ success: false, message: error?.message || "Internal server error" });
+    res.status(error?.httpStatus || 500).json({ success: false, message: error?.message || "Internal server error" });
   }
 };
 
@@ -68,7 +68,7 @@ export const updateUser = async (req: Request, res: Response): Promise<void> => 
     res.json({ success: true, message: result?.message || "User updated successfully" });
   } catch (error: any) {
     console.error("UpdateUser error:", error?.message || error);
-    res.status(500).json({ success: false, message: error?.message || "Internal server error" });
+    res.status(error?.httpStatus || 500).json({ success: false, message: error?.message || "Internal server error" });
   }
 };
 

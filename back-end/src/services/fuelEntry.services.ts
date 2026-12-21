@@ -1,6 +1,7 @@
 import sql from "mssql";
 import { getPool } from "../config/db";
 import { parseSprocResult, pickResultRow } from "../utils/sprocResult";
+import { toSqlDateTime, nowSqlDateTime } from "../utils/sqlDateTime";
 import { getTruckTripTruckOptionsService } from "./truckTrip.services";
 
 export interface FuelEntryData {
@@ -11,6 +12,7 @@ export interface FuelEntryData {
   DRIVER_NAME?: string | null;
   DRIVER_PHONE?: string | null;
   FUEL_LTR?: number | string | null;
+  ODOMETER?: number | string | null;
   FUEL_TYPE_ID?: number | null;
   FUEL_STATION_ID?: number | null;
   COUNTRY_ID?: number | null;
@@ -22,11 +24,8 @@ export interface FuelEntryData {
   MAC_ADDRESS?: string;
 }
 
-const toDateTime = (value?: Date | string | null): Date | null => {
-  if (!value) return null;
-  const d = new Date(value);
-  return isNaN(d.getTime()) ? null : d;
-};
+const toDateTime = (value?: Date | string | null): Date | null =>
+  toSqlDateTime(value);
 
 const toDecimal = (value?: number | string | null): number | null => {
   if (value === null || value === undefined || value === "") return null;
@@ -86,6 +85,7 @@ export const getFuelStationOptionsService = async () => {
 
 export const getAllFuelEntriesService = async (filters: {
   status?: string;
+  empId?: number | null;
 }) => {
   const pool = getPool();
   if (!pool) throw new Error("Database not connected");
@@ -102,6 +102,7 @@ export const getAllFuelEntriesService = async (filters: {
     const result = await pool
       .request()
       .input("STATUS", sql.VarChar(10), status)
+      .input("EMP_ID", sql.Int, toInt(filters.empId))
       .execute("VMaster.SHOW_FUEL_ENTRY");
 
     return (result.recordset || []).map(serializeEntry);
@@ -111,7 +112,10 @@ export const getAllFuelEntriesService = async (filters: {
   }
 };
 
-export const getFuelEntryByIdService = async (id: number) => {
+export const getFuelEntryByIdService = async (
+  id: number,
+  empId?: number | null
+) => {
   const pool = getPool();
   if (!pool) throw new Error("Database not connected");
 
@@ -119,6 +123,7 @@ export const getFuelEntryByIdService = async (id: number) => {
     const result = await pool
       .request()
       .input("FUEL_ENTRY_ID", sql.Int, id)
+      .input("EMP_ID", sql.Int, toInt(empId))
       .execute("VMaster.GET_FUEL_ENTRY");
 
     return serializeEntry(result.recordset?.[0]);
@@ -137,12 +142,13 @@ export const saveFuelEntryService = async (data: FuelEntryData) => {
 
     const result = await pool
       .request()
-      .input("FUEL_DATETIME", sql.DateTime, toDateTime(data.FUEL_DATETIME) ?? new Date())
+      .input("FUEL_DATETIME", sql.DateTime, toDateTime(data.FUEL_DATETIME) ?? nowSqlDateTime())
       .input("TRUCK_ID", sql.Int, toInt(data.TRUCK_ID))
       .input("DRIVER_EMP_ID", sql.Int, toInt(driver?.DRIVER_EMP_ID ?? data.DRIVER_EMP_ID))
       .input("DRIVER_NAME", sql.VarChar(100), driver?.DRIVER_NAME || data.DRIVER_NAME || null)
       .input("DRIVER_PHONE", sql.VarChar(50), driver?.DRIVER_PHONE || data.DRIVER_PHONE || null)
       .input("FUEL_LTR", sql.Decimal(10, 2), toDecimal(data.FUEL_LTR))
+      .input("ODOMETER", sql.Decimal(18, 2), toDecimal(data.ODOMETER))
       .input("FUEL_TYPE_ID", sql.Int, toInt(data.FUEL_TYPE_ID))
       .input("FUEL_STATION_ID", sql.Int, toInt(data.FUEL_STATION_ID))
       .input("COUNTRY_ID", sql.Int, toInt(data.COUNTRY_ID))
@@ -184,6 +190,7 @@ export const updateFuelEntryService = async (data: FuelEntryData) => {
       .input("DRIVER_NAME", sql.VarChar(100), driver?.DRIVER_NAME || data.DRIVER_NAME || null)
       .input("DRIVER_PHONE", sql.VarChar(50), driver?.DRIVER_PHONE || data.DRIVER_PHONE || null)
       .input("FUEL_LTR", sql.Decimal(10, 2), toDecimal(data.FUEL_LTR))
+      .input("ODOMETER", sql.Decimal(18, 2), toDecimal(data.ODOMETER))
       .input("FUEL_TYPE_ID", sql.Int, toInt(data.FUEL_TYPE_ID))
       .input("FUEL_STATION_ID", sql.Int, toInt(data.FUEL_STATION_ID))
       .input("COUNTRY_ID", sql.Int, toInt(data.COUNTRY_ID))

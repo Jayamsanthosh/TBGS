@@ -21,6 +21,7 @@ export interface FuelEntry {
   DISTRICT_ID?: number | null;
   DISTRICT_NAME?: string | null;
   FUEL_LTR?: number | string;
+  ODOMETER?: number | string | null;
   STATUS?: number;
   LINK_ID?: number | null;
   CREATED_BY?: string;
@@ -43,6 +44,7 @@ export interface FuelEntryPayload {
   REGION_ID?: number | string | null;
   DISTRICT_ID?: number | string | null;
   FUEL_LTR?: number | string | null;
+  ODOMETER?: number | string | null;
   LINK_ID?: number | null;
   STATUS?: number | null;
   USER?: string;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Plus,
   Search,
@@ -19,8 +19,11 @@ import {
   ClipboardList,
   Wrench,
   Lock,
+  Camera,
+  Upload,
 } from "lucide-react";
 import { useAppDispatch, useAppSelector } from "@/lib/store";
+import { useFleetManage, useFleetJobCardEditor } from "@/hooks/useFleetManage";
 import {
   fetchTruckServiceJobCards,
   fetchTruckServiceJobCardHdr,
@@ -30,6 +33,7 @@ import {
   deleteTruckServiceJobCard,
   addTruckServiceJobCardDtl,
   updateTruckServiceJobCardDtl,
+  updateTruckServiceJobCardDtlSerial,
   deleteTruckServiceJobCardDtl,
   submitTruckServiceJobCard,
   approveTruckServiceJobCard,
@@ -46,12 +50,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
-  Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Select } from "@/components/ui/searchable-select";
 import { Textarea } from "@/components/ui/textarea";
 import {
   AlertDialog,
@@ -166,6 +170,11 @@ const money = (val: any): string => {
   const n = numOrNull(val);
   return n === null ? "—" : n.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 };
+
+const grandTotalOf = (form: Record<string, any>): number =>
+  (numOrNull(form.SERVICE_COST) || 0) +
+  (numOrNull(form.TOTAL_SPARE_PARTS_COST) || 0) +
+  (numOrNull(form.OTHER_CHARGES) || 0);
 
 const STATUS_META: Record<
   string,
@@ -289,19 +298,28 @@ function JobCardDocument({
   lines,
   trucks,
   serviceTypes,
+  priorities,
   employees,
+  jobCardStatuses,
 }: {
   form: Record<string, any>;
   lines: LineRow[];
   trucks: any[];
   serviceTypes: any[];
+  priorities?: any[];
   employees: any[];
+  jobCardStatuses?: any[];
 }) {
   const status = statusOf(form.STATUS_ENTRY);
   const truck = trucks.find((t) => String(t.TRUCK_ID) === String(form.TRUCK_ID));
   const serviceType = serviceTypes.find(
     (t) => String(t.SERVICE_TYPE_ID) === String(form.SERVICE_TYPE_ID)
   );
+  const servicePriority = (priorities || []).find(
+    (p) => String(p.PRIORITY_ID) === String(form.SERVICE_PRIORITY_ID)
+  );
+  const servicePriorityName =
+    servicePriority?.PRIORITY_NAME || servicePriority?.PRIORITY_CODE || "";
   const servicedBy = employees.find(
     (e) => String(e.EMP_ID) === String(form.SERVICED_BY_EMP_ID)
   );
@@ -312,7 +330,8 @@ function JobCardDocument({
     return n === null ? "" : n.toLocaleString("en-GB");
   };
   const partsTotal = lines.reduce(
-    (sum, l) => sum + (numOrNull(l.PRODUCT_AMOUNT) || 0),
+    (sum, l) =>
+      sum + (numOrNull(l.TOTAL_AMOUNT) ?? numOrNull(l.PRODUCT_AMOUNT) ?? 0),
     0
   );
   const showApproval = ["PA", "AP", "RJ", "CL"].includes(status);
@@ -366,8 +385,25 @@ function JobCardDocument({
         <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2 lg:grid-cols-4">
           <ViewField label="Truck No" value={form.TRUCK_NO || truck?.TRUCK_NO} />
           <ViewField
+            label="Vehicle Type"
+            value={form.TRUCK_TYPE_NAME || truck?.TRUCK_TYPE_NAME}
+          />
+          <ViewField
             label="Service Type"
             value={form.SERVICE_TYPE_ID ? serviceType?.SERVICE_TYPE_NAME : ""}
+          />
+          <ViewField label="Service Priority" value={servicePriorityName} />
+          <ViewField
+            label="Expected Completion Date"
+            value={
+              form.EXPECTED_COMPLETION_DATE
+                ? fmtDate(form.EXPECTED_COMPLETION_DATE)
+                : ""
+            }
+          />
+          <ViewField
+            label="Current Fuel Level (%)"
+            value={form.CURRENT_FUEL_LEVEL}
           />
           <ViewField label="Driver Name" value={form.DRIVER_NAME} />
           <ViewField label="Driver Mobile" value={form.DRIVER_PHONE} />
@@ -377,6 +413,10 @@ function JobCardDocument({
           />
           <ViewField label="Odometer (Km)" value={odo(form.ODOMETER)} />
           <ViewField label="Status" value={STATUS_META[status]?.label || status} />
+          <ViewField
+            label="Job Card Status"
+            value={jobCardStatusLabel(form.JOB_CARD_STATUS, jobCardStatuses)}
+          />
           <ViewField label="JC Date" value={form.JC_DATE ? fmtDate(form.JC_DATE) : ""} />
           <ViewField
             label="Problem / Complaint"
@@ -387,10 +427,58 @@ function JobCardDocument({
         </div>
       </section>
 
+      {/* inspection details */}
+      <section className="space-y-3">
+        <h2 className="flex items-center gap-2 border-l-4 border-slate-800 pl-2 text-xs font-bold uppercase tracking-[0.15em] text-slate-800">
+          <ClipboardList className="h-4 w-4" /> Inspection Details
+        </h2>
+        <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2 lg:grid-cols-4">
+          {INSPECTION_FIELDS.map(([label, key]) => (
+            <ViewField key={key} label={label} value={form[key]} />
+          ))}
+          <ViewField label="Condition" value={form.INSPECTION_CONDITION} />
+          <ViewField
+            label="Inspection Remarks"
+            value={form.INSPECTION_REMARKS}
+            className="sm:col-span-2 lg:col-span-4"
+          />
+        </div>
+      </section>
+
+      {/* service work details */}
+      <section className="space-y-3">
+        <h2 className="flex items-center gap-2 border-l-4 border-slate-800 pl-2 text-xs font-bold uppercase tracking-[0.15em] text-slate-800">
+          <Wrench className="h-4 w-4" /> Service Work Details
+        </h2>
+        <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2 lg:grid-cols-4">
+          <ViewField label="Work Category" value={form.WORK_CATEGORY} />
+          <ViewField label="Mechanic Name" value={form.WORK_MECHANIC} />
+          <ViewField label="Labour Hours" value={form.LABOUR_HOURS} />
+          <ViewField
+            label="Labour Cost"
+            value={
+              numOrNull(form.SERVICE_COST) !== null
+                ? money(form.SERVICE_COST)
+                : ""
+            }
+          />
+          <ViewField
+            label="Work Description"
+            value={form.WORK_DESCRIPTION}
+            className="sm:col-span-2"
+          />
+          <ViewField
+            label="Work Remarks"
+            value={form.WORK_REMARKS}
+            className="sm:col-span-2"
+          />
+        </div>
+      </section>
+
       {/* product changes */}
       <section className="space-y-3">
         <h2 className="flex items-center gap-2 border-l-4 border-slate-800 pl-2 text-xs font-bold uppercase tracking-[0.15em] text-slate-800">
-          <Package className="h-4 w-4" /> Product Changes
+          <Package className="h-4 w-4" /> Product / Work Lines
         </h2>
         <div className="overflow-x-auto rounded-lg border border-slate-300">
           <table className="w-full text-sm">
@@ -402,8 +490,23 @@ function JobCardDocument({
                 <th className="p-2 text-left text-[10px] font-semibold uppercase text-slate-600">
                   Product / Part
                 </th>
+                <th className="p-2 text-left text-[10px] font-semibold uppercase text-slate-600">
+                  Code
+                </th>
+                <th className="p-2 text-left text-[10px] font-semibold uppercase text-slate-600">
+                  Description
+                </th>
                 <th className="p-2 text-right text-[10px] font-semibold uppercase text-slate-600">
-                  Amount
+                  Req Qty
+                </th>
+                <th className="p-2 text-left text-[10px] font-semibold uppercase text-slate-600">
+                  Unit
+                </th>
+                <th className="p-2 text-right text-[10px] font-semibold uppercase text-slate-600">
+                  Est. Price
+                </th>
+                <th className="p-2 text-right text-[10px] font-semibold uppercase text-slate-600">
+                  Total Amount
                 </th>
                 <th className="p-2 text-left text-[10px] font-semibold uppercase text-slate-600">
                   Old Serial
@@ -418,7 +521,7 @@ function JobCardDocument({
                   Date
                 </th>
                 <th className="p-2 text-left text-[10px] font-semibold uppercase text-slate-600">
-                  Reason
+                  Reason / Remarks
                 </th>
               </tr>
             </thead>
@@ -429,8 +532,23 @@ function JobCardDocument({
                   <td className="p-2 text-xs font-medium text-slate-900">
                     {line.PRODUCT_NAME || "—"}
                   </td>
+                  <td className="p-2 text-xs text-slate-700">
+                    {line.PRODUCT_CODE || "—"}
+                  </td>
+                  <td className="p-2 text-xs text-slate-700">
+                    {line.WORK_DESCRIPTION || "—"}
+                  </td>
+                  <td className="p-2 text-right text-xs tabular-nums text-slate-700">
+                    {line.REQUIRED_QUANTITY || "—"}
+                  </td>
+                  <td className="p-2 text-xs text-slate-700">
+                    {line.UNIT || "—"}
+                  </td>
+                  <td className="p-2 text-right text-xs tabular-nums text-slate-700">
+                    {money(line.ESTIMATED_PRICE)}
+                  </td>
                   <td className="p-2 text-right text-xs tabular-nums text-slate-900">
-                    {money(line.PRODUCT_AMOUNT)}
+                    {money(line.TOTAL_AMOUNT || line.PRODUCT_AMOUNT)}
                   </td>
                   <td className="p-2 font-mono text-xs text-slate-700">
                     {line.OLD_SERIAL_NO || "—"}
@@ -447,14 +565,14 @@ function JobCardDocument({
                     {line.CHANGED_DATE ? fmtDT(line.CHANGED_DATE) : "—"}
                   </td>
                   <td className="p-2 text-xs text-slate-700">
-                    {line.REASON || line.REMARKS || "—"}
+                    {[line.REASON, line.REMARKS].filter(Boolean).join(" · ") || "—"}
                   </td>
                 </tr>
               ))}
               {lines.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="p-5 text-center text-xs text-slate-500">
-                    No product changes recorded.
+                  <td colSpan={13} className="p-5 text-center text-xs text-slate-500">
+                    No product / work lines recorded.
                   </td>
                 </tr>
               )}
@@ -463,7 +581,7 @@ function JobCardDocument({
               <tfoot>
                 <tr className="border-t border-slate-300 bg-slate-50">
                   <td
-                    colSpan={2}
+                    colSpan={7}
                     className="p-2 text-right text-[10px] font-semibold uppercase tracking-wide text-slate-600"
                   >
                     Parts Total
@@ -491,6 +609,11 @@ function JobCardDocument({
             Approval
           </h2>
           <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 sm:grid-cols-3">
+            <ViewField label="Submitted By" value={form.SUBMITTED_BY} />
+            <ViewField
+              label="Submitted On"
+              value={form.SUBMITTED_DATE ? fmtDT(form.SUBMITTED_DATE) : ""}
+            />
             <ViewField label="Approval Status" value={approvalStatus} />
             <ViewField
               label={status === "RJ" ? "Rejected By" : "Approved By"}
@@ -536,7 +659,13 @@ function JobCardDocument({
               label="Serviced By"
               value={form.SERVICED_BY_EMP_ID ? servicedBy?.EMP_NAME : ""}
             />
-            <ViewField label="Service Cost" value={money(form.SERVICE_COST)} />
+            <ViewField label="Total Labour Cost" value={money(form.SERVICE_COST)} />
+            <ViewField
+              label="Total Spare Parts Cost"
+              value={money(form.TOTAL_SPARE_PARTS_COST)}
+            />
+            <ViewField label="Other Charges" value={money(form.OTHER_CHARGES)} />
+            <ViewField label="Grand Total" value={money(grandTotalOf(form))} />
             <ViewField
               label="Next Service Due Km"
               value={odo(form.NEXT_SERVICE_DUE_KM)}
@@ -548,6 +677,16 @@ function JobCardDocument({
             <ViewField
               label="Work Done"
               value={form.WORK_DONE}
+              className="sm:col-span-2"
+            />
+            <ViewField
+              label="Replaced Parts Details"
+              value={form.SERVICE_REPLACED_PARTS}
+              className="sm:col-span-2"
+            />
+            <ViewField
+              label="Final Inspection Remarks"
+              value={form.FINAL_INSPECTION_REMARKS}
               className="sm:col-span-2"
             />
             <ViewField
@@ -657,12 +796,136 @@ const fetchList = async (url: string) => {
   return json.data || [];
 };
 
+const INSPECTION_FIELDS: Array<[string, string]> = [
+  ["Engine Condition", "INSPECTION_ENGINE_CONDITION"],
+  ["Brake Condition", "INSPECTION_BRAKE_CONDITION"],
+  ["Tyre Condition", "INSPECTION_TYRE_CONDITION"],
+  ["Battery Condition", "INSPECTION_BATTERY_CONDITION"],
+  ["Clutch Condition", "INSPECTION_CLUTCH_CONDITION"],
+  ["Gearbox Condition", "INSPECTION_GEARBOX_CONDITION"],
+  ["Suspension Condition", "INSPECTION_SUSPENSION_CONDITION"],
+  ["Lights Condition", "INSPECTION_LIGHTS_CONDITION"],
+  ["Oil Level", "INSPECTION_OIL_LEVEL"],
+  ["Coolant Level", "INSPECTION_COOLANT_LEVEL"],
+];
+
+const INSPECTION_CONDITION_OPTIONS = ["Good", "Fair", "Poor", "Need Replacement"];
+
+/* Job Card Status list (operational status). Seeded in TBL_STATUS_MASTER under
+   category TRUCK_SERVICE_JOB_CARD and served by /status-master/load; this
+   fallback keeps the dropdown usable if the lookup request fails. */
+const JOB_CARD_STATUS_FALLBACK: Array<{ STATUS_CODE: string; STATUS_NAME: string }> = [
+  { STATUS_CODE: "OPEN", STATUS_NAME: "Open" },
+  { STATUS_CODE: "INSPECTION", STATUS_NAME: "Inspection" },
+  { STATUS_CODE: "IN_PROGRESS", STATUS_NAME: "In Progress" },
+  { STATUS_CODE: "WAITING_SPARE_PARTS", STATUS_NAME: "Waiting for Spare Parts" },
+  { STATUS_CODE: "WAITING_REPAIR", STATUS_NAME: "Waiting for Repair" },
+  { STATUS_CODE: "COMPLETED", STATUS_NAME: "Completed" },
+  { STATUS_CODE: "CLOSED", STATUS_NAME: "Closed" },
+];
+
+const jobCardStatusLabel = (code: any, options?: any[]): string => {
+  const c = String(code || "").trim();
+  if (!c) return "";
+  const list = options && options.length ? options : JOB_CARD_STATUS_FALLBACK;
+  const found = list.find(
+    (s) =>
+      String(s.STATUS_CODE || s.statusCode || s.STATUS_CODE || "").toUpperCase() ===
+      c.toUpperCase()
+  );
+  if (found) return found.STATUS_NAME || found.statusName || c;
+  return c.replace(/_/g, " ");
+};
+
+const WORK_CATEGORY_OPTIONS = [
+  "General Service",
+  "Engine Repair",
+  "Oil Change",
+  "Brake Repair",
+  "Tyre Replacement",
+  "Electrical Repair",
+  "Battery Replacement",
+  "Gearbox Repair",
+  "Other Repair",
+];
+
+/* Units offered on the right side of the Required Quantity field. Product
+   master UOM values are normalised onto these options when possible. */
+const PRODUCT_UNIT_OPTIONS = [
+  "Qty",
+  "Ltr",
+  "Kg",
+  "Pcs",
+  "Nos",
+  "Set",
+  "Box",
+  "Pair",
+  "Meter",
+  "Roll",
+  "Hour",
+  "Service",
+];
+
+const UNIT_ALIASES: Record<string, string> = {
+  qty: "Qty",
+  quantity: "Qty",
+  unit: "Qty",
+  ltr: "Ltr",
+  ltrs: "Ltr",
+  litre: "Ltr",
+  litres: "Ltr",
+  liter: "Ltr",
+  liters: "Ltr",
+  lt: "Ltr",
+  kg: "Kg",
+  kgs: "Kg",
+  kilogram: "Kg",
+  kilograms: "Kg",
+  pcs: "Pcs",
+  pc: "Pcs",
+  piece: "Pcs",
+  pieces: "Pcs",
+  nos: "Nos",
+  no: "Nos",
+  numbers: "Nos",
+  set: "Set",
+  sets: "Set",
+  box: "Box",
+  boxes: "Box",
+  pair: "Pair",
+  pairs: "Pair",
+  mtr: "Meter",
+  mtrs: "Meter",
+  meter: "Meter",
+  meters: "Meter",
+  metre: "Meter",
+  roll: "Roll",
+  rolls: "Roll",
+  hr: "Hour",
+  hrs: "Hour",
+  hour: "Hour",
+  hours: "Hour",
+  service: "Service",
+};
+
+const normalizeUnit = (unit: any): string => {
+  const raw = String(unit || "").trim();
+  if (!raw) return "";
+  const mapped = UNIT_ALIASES[raw.toLowerCase()];
+  if (mapped) return mapped;
+  const match = PRODUCT_UNIT_OPTIONS.find(
+    (u) => u.toLowerCase() === raw.toLowerCase()
+  );
+  return match || raw;
+};
+
 const emptyForm = (): Record<string, any> => ({
   jcNo: "",
   JC_DATE: todayInput(),
   REPORTED_TIME: nowDateTimeInput(),
   TRUCK_ID: "",
   TRUCK_NO: "",
+  TRUCK_TYPE_NAME: "",
   DRIVER_EMP_ID: "",
   DRIVER_NAME: "",
   DRIVER_PHONE: "",
@@ -671,6 +934,31 @@ const emptyForm = (): Record<string, any> => ({
   PROBLEM: "",
   REMARKS: "",
   STATUS_ENTRY: "DR",
+  JOB_CARD_STATUS: "OPEN",
+  SERVICE_PRIORITY_ID: "",
+  EXPECTED_COMPLETION_DATE: "",
+  CURRENT_FUEL_LEVEL: "",
+  INSPECTION_ENGINE_CONDITION: "",
+  INSPECTION_BRAKE_CONDITION: "",
+  INSPECTION_TYRE_CONDITION: "",
+  INSPECTION_BATTERY_CONDITION: "",
+  INSPECTION_CLUTCH_CONDITION: "",
+  INSPECTION_GEARBOX_CONDITION: "",
+  INSPECTION_SUSPENSION_CONDITION: "",
+  INSPECTION_LIGHTS_CONDITION: "",
+  INSPECTION_OIL_LEVEL: "",
+  INSPECTION_COOLANT_LEVEL: "",
+  INSPECTION_REMARKS: "",
+  INSPECTION_CONDITION: "",
+  WORK_CATEGORY: "",
+  WORK_DESCRIPTION: "",
+  WORK_MECHANIC: "",
+  LABOUR_HOURS: "",
+  WORK_REMARKS: "",
+  SERVICE_REPLACED_PARTS: "",
+  TOTAL_SPARE_PARTS_COST: "",
+  OTHER_CHARGES: "",
+  FINAL_INSPECTION_REMARKS: "",
   SERVICE_DONE_DATE: nowDateTimeInput(),
   SERVICE_DONE_ODOMETER: "",
   WORK_DONE: "",
@@ -695,6 +983,7 @@ const fromHdr = (hdr: any): Record<string, any> => ({
   REPORTED_TIME: toDateTimeInput(hdr?.REPORTED_TIME),
   TRUCK_ID: hdr?.TRUCK_ID ? String(hdr.TRUCK_ID) : "",
   TRUCK_NO: hdr?.TRUCK_NO || "",
+  TRUCK_TYPE_NAME: hdr?.TRUCK_TYPE_NAME || "",
   DRIVER_EMP_ID: hdr?.DRIVER_EMP_ID ? String(hdr.DRIVER_EMP_ID) : "",
   DRIVER_NAME: hdr?.DRIVER_NAME || hdr?.DRIVER_FULL_NAME || "",
   DRIVER_PHONE: hdr?.DRIVER_PHONE || "",
@@ -703,6 +992,31 @@ const fromHdr = (hdr: any): Record<string, any> => ({
   PROBLEM: hdr?.PROBLEM || "",
   REMARKS: hdr?.REMARKS || "",
   STATUS_ENTRY: hdr?.STATUS_ENTRY || "DR",
+  JOB_CARD_STATUS: hdr?.JOB_CARD_STATUS || "OPEN",
+  SERVICE_PRIORITY_ID: hdr?.SERVICE_PRIORITY_ID ? String(hdr.SERVICE_PRIORITY_ID) : "",
+  EXPECTED_COMPLETION_DATE: toDateInput(hdr?.EXPECTED_COMPLETION_DATE),
+  CURRENT_FUEL_LEVEL: hdr?.CURRENT_FUEL_LEVEL ?? "",
+  INSPECTION_ENGINE_CONDITION: hdr?.INSPECTION_ENGINE_CONDITION || "",
+  INSPECTION_BRAKE_CONDITION: hdr?.INSPECTION_BRAKE_CONDITION || "",
+  INSPECTION_TYRE_CONDITION: hdr?.INSPECTION_TYRE_CONDITION || "",
+  INSPECTION_BATTERY_CONDITION: hdr?.INSPECTION_BATTERY_CONDITION || "",
+  INSPECTION_CLUTCH_CONDITION: hdr?.INSPECTION_CLUTCH_CONDITION || "",
+  INSPECTION_GEARBOX_CONDITION: hdr?.INSPECTION_GEARBOX_CONDITION || "",
+  INSPECTION_SUSPENSION_CONDITION: hdr?.INSPECTION_SUSPENSION_CONDITION || "",
+  INSPECTION_LIGHTS_CONDITION: hdr?.INSPECTION_LIGHTS_CONDITION || "",
+  INSPECTION_OIL_LEVEL: hdr?.INSPECTION_OIL_LEVEL || "",
+  INSPECTION_COOLANT_LEVEL: hdr?.INSPECTION_COOLANT_LEVEL || "",
+  INSPECTION_REMARKS: hdr?.INSPECTION_REMARKS || "",
+  INSPECTION_CONDITION: hdr?.INSPECTION_CONDITION || "",
+  WORK_CATEGORY: hdr?.WORK_CATEGORY || "",
+  WORK_DESCRIPTION: hdr?.WORK_DESCRIPTION || "",
+  WORK_MECHANIC: hdr?.WORK_MECHANIC || "",
+  LABOUR_HOURS: hdr?.LABOUR_HOURS != null ? String(hdr.LABOUR_HOURS) : "",
+  WORK_REMARKS: hdr?.WORK_REMARKS || "",
+  SERVICE_REPLACED_PARTS: hdr?.SERVICE_REPLACED_PARTS || "",
+  TOTAL_SPARE_PARTS_COST: hdr?.TOTAL_SPARE_PARTS_COST ?? "",
+  OTHER_CHARGES: hdr?.OTHER_CHARGES ?? "",
+  FINAL_INSPECTION_REMARKS: hdr?.FINAL_INSPECTION_REMARKS || "",
   SERVICE_DONE_DATE: toDateTimeInput(hdr?.SERVICE_DONE_DATE) || nowDateTimeInput(),
   SERVICE_DONE_ODOMETER: hdr?.SERVICE_DONE_ODOMETER ?? "",
   WORK_DONE: hdr?.WORK_DONE || "",
@@ -711,6 +1025,8 @@ const fromHdr = (hdr: any): Record<string, any> => ({
   NEXT_SERVICE_DUE_KM: hdr?.NEXT_SERVICE_DUE_KM ?? "",
   NEXT_SERVICE_DUE_DATE: toDateInput(hdr?.NEXT_SERVICE_DUE_DATE),
   SERVICE_REMARKS: hdr?.SERVICE_REMARKS || "",
+  SUBMITTED_BY: hdr?.SUBMITTED_BY || "",
+  SUBMITTED_DATE: toDateTimeInput(hdr?.SUBMITTED_DATE),
   SECTION_HEAD_RESPONSE_PERSON_EMP_ID:
     hdr?.SECTION_HEAD_RESPONSE_PERSON_EMP_ID != null
       ? String(hdr.SECTION_HEAD_RESPONSE_PERSON_EMP_ID)
@@ -728,7 +1044,15 @@ interface LineRow {
   key: string;
   JC_DTL_ID?: number;
   LINE_NO?: number;
+  PRODUCT_ID: number | "";
   PRODUCT_NAME: string;
+  PRODUCT_CODE: string;
+  WORK_DESCRIPTION: string;
+  REQUIRED_QUANTITY: string;
+  AVAILABLE_STOCK: string;
+  UNIT: string;
+  ESTIMATED_PRICE: string;
+  TOTAL_AMOUNT: string;
   PRODUCT_AMOUNT: string;
   OLD_SERIAL_NO: string;
   NEW_SERIAL_NO: string;
@@ -746,8 +1070,8 @@ interface LineRow {
 function ProductChangeGrid({
   lines,
   setLines,
+  products,
   employees,
-  installed,
   changedByEmpId,
   changedByName,
   disabled,
@@ -755,8 +1079,8 @@ function ProductChangeGrid({
 }: {
   lines: LineRow[];
   setLines: (lines: LineRow[]) => void;
+  products: any[];
   employees: any[];
-  installed: any[];
   changedByEmpId: number | null;
   changedByName: string;
   disabled: boolean;
@@ -764,11 +1088,17 @@ function ProductChangeGrid({
 }) {
   const { toast } = useToast();
   const emptyDraft = {
+    PRODUCT_ID: "" as number | "",
     PRODUCT_NAME: "",
+    PRODUCT_CODE: "",
+    WORK_DESCRIPTION: "",
+    REQUIRED_QUANTITY: "1",
+    AVAILABLE_STOCK: "",
+    UNIT: "Qty",
+    ESTIMATED_PRICE: "",
+    TOTAL_AMOUNT: "",
     PRODUCT_AMOUNT: "",
-    OLD_SERIAL_NO: "",
-    NEW_SERIAL_NO: "",
-    CHANGED_DATE: nowDateTimeInput(),
+    CHANGED_DATE: "",
     REASON: "",
     REMARKS: "",
   };
@@ -780,27 +1110,88 @@ function ProductChangeGrid({
     [employees]
   );
 
+  /* Total Amount = Required Quantity x Estimated Price. Price is handled in
+     paise/cents (2 decimal places) and quantity is a whole number, so the
+     result has no floating point drift and is always stored with 2 decimals. */
+  const calcTotal = (qty: string, price: string): string => {
+    const q = numOrNull(qty);
+    const p = numOrNull(price);
+    if (q === null || p === null || q < 0 || p < 0) return "";
+    const priceCents = Math.round(p * 100);
+    return ((q * priceCents) / 100).toFixed(2);
+  };
+
   const resetDraft = () => {
-    setDraft({ ...emptyDraft, CHANGED_DATE: nowDateTimeInput() });
+    setDraft({ ...emptyDraft });
     setEditingKey(null);
   };
 
   const setDraftKey = (key: string, value: any) =>
-    setDraft((d) => ({ ...d, [key]: value }));
+    setDraft((d) => {
+      const next: any = { ...d, [key]: value };
+      if (key === "REQUIRED_QUANTITY" || key === "ESTIMATED_PRICE") {
+        next.TOTAL_AMOUNT = calcTotal(
+          key === "REQUIRED_QUANTITY" ? value : d.REQUIRED_QUANTITY,
+          key === "ESTIMATED_PRICE" ? value : d.ESTIMATED_PRICE
+        );
+        next.PRODUCT_AMOUNT = next.TOTAL_AMOUNT;
+      }
+      return next;
+    });
 
-  /* The replaced part is typed freely.  If the typed name matches a part
-     already installed on this truck, offer its serial as the old serial. */
+  const unitOptions = useMemo(() => {
+    const base = [...PRODUCT_UNIT_OPTIONS];
+    const current = normalizeUnit(draft.UNIT);
+    if (current && !base.some((u) => u.toLowerCase() === current.toLowerCase())) {
+      base.push(current);
+    }
+    return base;
+  }, [draft.UNIT]);
+
+  /* Product / Part Name is the product chooser: typing or picking a product
+     from the master suggestions auto-fills the code, unit and estimated
+     price, and recalculates total amount (qty x price). A free text name is
+     still allowed for items that are not in the master. Serial numbers are
+     intentionally not captured here - they are recorded at Complete Service. */
   const handleProductName = (value: string) => {
-    const ledger = installed.find(
-      (l) =>
-        String(l.PRODUCT_NAME || "").trim().toLowerCase() ===
-        value.trim().toLowerCase()
-    );
-    setDraft((d) => ({
-      ...d,
-      PRODUCT_NAME: value,
-      OLD_SERIAL_NO: d.OLD_SERIAL_NO || ledger?.SERIAL_NO || "",
-    }));
+    const lookup = value.trim().toLowerCase();
+    const product = lookup
+      ? products.find(
+          (p) => String(p.PRODUCT_NAME || "").trim().toLowerCase() === lookup
+        )
+      : undefined;
+    setDraft((d) => {
+      if (!product) {
+        const hadProduct = Boolean(d.PRODUCT_ID);
+        return {
+          ...d,
+          PRODUCT_ID: "",
+          PRODUCT_NAME: value,
+          PRODUCT_CODE: hadProduct ? "" : d.PRODUCT_CODE,
+          ESTIMATED_PRICE: hadProduct ? "" : d.ESTIMATED_PRICE,
+          TOTAL_AMOUNT: hadProduct ? "" : d.TOTAL_AMOUNT,
+          PRODUCT_AMOUNT: hadProduct ? "" : d.PRODUCT_AMOUNT,
+          UNIT: hadProduct ? "Qty" : d.UNIT,
+        };
+      }
+      const qty = d.REQUIRED_QUANTITY || "1";
+      const price =
+        product.ESTIMATED_PRICE === null || product.ESTIMATED_PRICE === undefined
+          ? ""
+          : String(product.ESTIMATED_PRICE);
+      const total = calcTotal(qty, price);
+      return {
+        ...d,
+        PRODUCT_ID: Number(product.PRODUCT_ID) || "",
+        PRODUCT_NAME: product.PRODUCT_NAME || value,
+        PRODUCT_CODE: product.PRODUCT_CODE || "",
+        UNIT: normalizeUnit(product.UNIT) || "Qty",
+        ESTIMATED_PRICE: price,
+        REQUIRED_QUANTITY: qty,
+        TOTAL_AMOUNT: total,
+        PRODUCT_AMOUNT: total,
+      };
+    });
   };
 
   const handleSaveLine = () => {
@@ -808,31 +1199,47 @@ function ProductChangeGrid({
       toast({ title: "Product is required", variant: "destructive", duration: DEFAULT_TOAST_DURATION });
       return;
     }
-    const amount = numOrNull(draft.PRODUCT_AMOUNT);
+    const amount = numOrNull(draft.TOTAL_AMOUNT || draft.PRODUCT_AMOUNT);
     if (amount !== null && amount < 0) {
-      toast({ title: "Product amount cannot be negative", variant: "destructive", duration: DEFAULT_TOAST_DURATION });
+      toast({ title: "Amount cannot be negative", variant: "destructive", duration: DEFAULT_TOAST_DURATION });
       return;
     }
-    if (!draft.OLD_SERIAL_NO.trim() && !draft.NEW_SERIAL_NO.trim()) {
-      toast({ title: "Old or new serial number is required", variant: "destructive", duration: DEFAULT_TOAST_DURATION });
+    if (!draft.REQUIRED_QUANTITY.trim()) {
+      toast({ title: "Required quantity is required", variant: "destructive", duration: DEFAULT_TOAST_DURATION });
       return;
     }
-    if (!draft.CHANGED_DATE) {
-      toast({ title: "Changed date & time is required", variant: "destructive", duration: DEFAULT_TOAST_DURATION });
-      return;
+    {
+      const qty = numOrNull(draft.REQUIRED_QUANTITY);
+      if (qty === null || qty < 0 || !Number.isInteger(qty)) {
+        toast({ title: "Required quantity must be a whole number", variant: "destructive", duration: DEFAULT_TOAST_DURATION });
+        return;
+      }
     }
-
     const existing = editingKey ? lines.find((l) => l.key === editingKey) : null;
     const employee = employeeOf(changedByEmpId);
+    /* Always derive the stored total from qty x price when both are present. */
+    const total =
+      calcTotal(draft.REQUIRED_QUANTITY, draft.ESTIMATED_PRICE) ||
+      draft.TOTAL_AMOUNT.trim() ||
+      draft.PRODUCT_AMOUNT.trim();
 
     const row: LineRow = {
       key: existing?.key || nextLineKey(),
       JC_DTL_ID: existing?.JC_DTL_ID,
       LINE_NO: existing?.LINE_NO,
+      PRODUCT_ID: draft.PRODUCT_ID || "",
       PRODUCT_NAME: draft.PRODUCT_NAME.trim(),
-      PRODUCT_AMOUNT: draft.PRODUCT_AMOUNT.trim(),
-      OLD_SERIAL_NO: draft.OLD_SERIAL_NO.trim(),
-      NEW_SERIAL_NO: draft.NEW_SERIAL_NO.trim(),
+      PRODUCT_CODE: draft.PRODUCT_CODE.trim(),
+      WORK_DESCRIPTION: draft.WORK_DESCRIPTION.trim(),
+      REQUIRED_QUANTITY: draft.REQUIRED_QUANTITY.trim(),
+      AVAILABLE_STOCK: draft.AVAILABLE_STOCK.trim(),
+      UNIT: draft.UNIT.trim(),
+      ESTIMATED_PRICE: draft.ESTIMATED_PRICE.trim(),
+      TOTAL_AMOUNT: total,
+      PRODUCT_AMOUNT: total,
+      /* Serial numbers are captured at Complete Service; keep any already saved. */
+      OLD_SERIAL_NO: existing?.OLD_SERIAL_NO || "",
+      NEW_SERIAL_NO: existing?.NEW_SERIAL_NO || "",
       CHANGED_BY_EMP_ID: changedByEmpId ?? "",
       CHANGED_BY_NAME: changedByName || employee?.EMP_NAME || "",
       CHANGED_DATE: draft.CHANGED_DATE,
@@ -849,13 +1256,26 @@ function ProductChangeGrid({
   };
 
   const handleEdit = (line: LineRow) => {
+    const editQty = line.REQUIRED_QUANTITY || "1";
+    const editPrice = line.ESTIMATED_PRICE || "";
+    const editTotal =
+      calcTotal(editQty, editPrice) ||
+      line.TOTAL_AMOUNT ||
+      line.PRODUCT_AMOUNT ||
+      "";
     setEditingKey(line.key);
     setDraft({
+      PRODUCT_ID: line.PRODUCT_ID || "",
       PRODUCT_NAME: line.PRODUCT_NAME,
-      PRODUCT_AMOUNT: line.PRODUCT_AMOUNT,
-      OLD_SERIAL_NO: line.OLD_SERIAL_NO,
-      NEW_SERIAL_NO: line.NEW_SERIAL_NO,
-      CHANGED_DATE: toDateTimeInput(line.CHANGED_DATE),
+      PRODUCT_CODE: line.PRODUCT_CODE || "",
+      WORK_DESCRIPTION: line.WORK_DESCRIPTION || "",
+      REQUIRED_QUANTITY: editQty,
+      AVAILABLE_STOCK: line.AVAILABLE_STOCK || "",
+      UNIT: normalizeUnit(line.UNIT) || "Qty",
+      ESTIMATED_PRICE: editPrice,
+      TOTAL_AMOUNT: editTotal,
+      PRODUCT_AMOUNT: editTotal,
+      CHANGED_DATE: line.CHANGED_DATE ? toDateTimeInput(line.CHANGED_DATE) : "",
       REASON: line.REASON,
       REMARKS: line.REMARKS,
     });
@@ -868,19 +1288,25 @@ function ProductChangeGrid({
   };
 
   const partsTotal = lines.reduce(
-    (sum, l) => sum + (numOrNull(l.PRODUCT_AMOUNT) || 0),
+    (sum, l) =>
+      sum + (numOrNull(l.TOTAL_AMOUNT) ?? numOrNull(l.PRODUCT_AMOUNT) ?? 0),
     0
   );
 
   return (
-    <div className="space-y-4">
-      <div className="overflow-x-auto rounded-lg border">
+    <div className="flex flex-col gap-4">
+      <div className="order-2 overflow-x-auto rounded-lg border">
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b bg-muted/50">
               <th className="w-10 p-2 text-left text-[10px] font-semibold uppercase text-muted-foreground">#</th>
               <th className="p-2 text-left text-[10px] font-semibold uppercase text-muted-foreground">Product / Part</th>
-              <th className="p-2 text-right text-[10px] font-semibold uppercase text-muted-foreground">Amount</th>
+              <th className="p-2 text-left text-[10px] font-semibold uppercase text-muted-foreground">Code</th>
+              <th className="p-2 text-left text-[10px] font-semibold uppercase text-muted-foreground">Description</th>
+              <th className="p-2 text-right text-[10px] font-semibold uppercase text-muted-foreground">Req Qty</th>
+              <th className="p-2 text-left text-[10px] font-semibold uppercase text-muted-foreground">Unit</th>
+              <th className="p-2 text-right text-[10px] font-semibold uppercase text-muted-foreground">Est. Price</th>
+              <th className="p-2 text-right text-[10px] font-semibold uppercase text-muted-foreground">Total Amount</th>
               <th className="p-2 text-left text-[10px] font-semibold uppercase text-muted-foreground">Old Serial</th>
               <th className="p-2 text-left text-[10px] font-semibold uppercase text-muted-foreground">New Serial</th>
               <th className="p-2 text-left text-[10px] font-semibold uppercase text-muted-foreground">Changed By</th>
@@ -892,8 +1318,8 @@ function ProductChangeGrid({
           <tbody>
             {lines.length === 0 ? (
               <tr>
-                <td colSpan={9} className="p-6 text-center text-xs text-muted-foreground">
-                  No product changes recorded. Add a line when a part is replaced.
+                <td colSpan={14} className="p-6 text-center text-xs text-muted-foreground">
+                  No work lines recorded. Add a product / part line.
                 </td>
               </tr>
             ) : (
@@ -901,7 +1327,12 @@ function ProductChangeGrid({
                 <tr key={line.key} className="border-b last:border-0">
                   <td className="p-2 text-xs">{idx + 1}</td>
                   <td className="p-2">{line.PRODUCT_NAME || "—"}</td>
-                  <td className="p-2 text-right text-xs tabular-nums">{money(line.PRODUCT_AMOUNT)}</td>
+                  <td className="p-2 text-xs">{line.PRODUCT_CODE || "—"}</td>
+                  <td className="p-2 text-xs">{line.WORK_DESCRIPTION || "—"}</td>
+                  <td className="p-2 text-right text-xs tabular-nums">{line.REQUIRED_QUANTITY || "—"}</td>
+                  <td className="p-2 text-xs">{line.UNIT || "—"}</td>
+                  <td className="p-2 text-right text-xs tabular-nums">{money(line.ESTIMATED_PRICE)}</td>
+                  <td className="p-2 text-right text-xs font-semibold tabular-nums">{money(line.TOTAL_AMOUNT || line.PRODUCT_AMOUNT)}</td>
                   <td className="p-2 font-mono text-xs">{line.OLD_SERIAL_NO || "—"}</td>
                   <td className="p-2 font-mono text-xs">{line.NEW_SERIAL_NO || "—"}</td>
                   <td className="p-2 text-xs">{line.CHANGED_BY_NAME || employeeOf(line.CHANGED_BY_EMP_ID)?.EMP_NAME || "—"}</td>
@@ -935,7 +1366,7 @@ function ProductChangeGrid({
           </tbody>
           <tfoot>
             <tr className="border-t bg-muted/30">
-              <td colSpan={2} className="p-2 text-right text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+              <td colSpan={7} className="p-2 text-right text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
                 Parts Total
               </td>
               <td className="p-2 text-right text-xs font-bold tabular-nums">{money(partsTotal)}</td>
@@ -946,48 +1377,95 @@ function ProductChangeGrid({
       </div>
 
       {!disabled && (
-        <div className="rounded-lg border bg-muted/20 p-3">
+        <div className="order-1 rounded-lg border bg-muted/20 p-3">
           <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             <Package className="h-4 w-4" />
-            {editingKey ? "Edit product change" : "Add product change"}
+            {editingKey ? "Edit product / work line" : "Add product / work line"}
           </div>
           <div className="grid gap-3 md:grid-cols-3">
-            <div className="md:col-span-2">
+            <div className="md:col-span-1">
               <Label className="text-xs">Product / Part Name *</Label>
               <Input
+                list="truck-service-product-options"
                 value={draft.PRODUCT_NAME}
                 onChange={(e) => handleProductName(e.target.value)}
                 className="h-9 text-xs"
-                placeholder="Type the part replaced, e.g. Clutch plate"
+                placeholder="Type or pick a product"
+                autoComplete="off"
+              />
+              <datalist id="truck-service-product-options">
+                {products.map((p) => (
+                  <option key={p.PRODUCT_ID} value={p.PRODUCT_NAME} />
+                ))}
+              </datalist>
+            </div>
+            <div>
+              <Label className="text-xs">Product Code</Label>
+              <Input
+                value={draft.PRODUCT_CODE}
+                onChange={(e) => setDraftKey("PRODUCT_CODE", e.target.value)}
+                className="h-9 text-xs"
+                placeholder="Product code"
               />
             </div>
             <div>
-              <Label className="text-xs">Amount</Label>
+              <Label className="text-xs">Description</Label>
+              <Input
+                value={draft.WORK_DESCRIPTION}
+                onChange={(e) => setDraftKey("WORK_DESCRIPTION", e.target.value)}
+                className="h-9 text-xs"
+                placeholder="Work / part description"
+              />
+            </div>
+            <div>
+              <Label className="text-xs">Required Quantity *</Label>
+              <div className="flex h-9 items-center rounded-md border border-input bg-background focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2">
+                <Input
+                  type="number"
+                  min={0}
+                  step="1"
+                  value={draft.REQUIRED_QUANTITY}
+                  onChange={(e) => setDraftKey("REQUIRED_QUANTITY", e.target.value)}
+                  className="h-8 flex-1 rounded-none border-0 bg-transparent px-3 text-xs shadow-none focus-visible:ring-0 focus-visible:ring-offset-0"
+                  placeholder="1"
+                />
+                <div className="h-6 w-px shrink-0 bg-border" />
+                <Select
+                  value={draft.UNIT || "Qty"}
+                  onValueChange={(v) => setDraftKey("UNIT", v)}
+                >
+                  <SelectTrigger className="h-8 w-[92px] shrink-0 rounded-none border-0 bg-transparent px-2 text-xs shadow-none focus:ring-0 focus:ring-offset-0">
+                    <SelectValue placeholder="Unit" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {unitOptions.map((u) => (
+                      <SelectItem key={u} value={u}>
+                        {u}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <div>
+              <Label className="text-xs">Estimated Price</Label>
               <Input
                 type="number"
                 min={0}
-                value={draft.PRODUCT_AMOUNT}
-                onChange={(e) => setDraftKey("PRODUCT_AMOUNT", e.target.value)}
+                step="0.01"
+                value={draft.ESTIMATED_PRICE}
+                onChange={(e) => setDraftKey("ESTIMATED_PRICE", e.target.value)}
                 className="h-9 text-xs"
                 placeholder="0.00"
               />
             </div>
             <div>
-              <Label className="text-xs">Old Serial No</Label>
+              <Label className="text-xs">Total Amount</Label>
               <Input
-                value={draft.OLD_SERIAL_NO}
-                onChange={(e) => setDraftKey("OLD_SERIAL_NO", e.target.value)}
-                className="h-9 text-xs font-mono"
-                placeholder="Old serial"
-              />
-            </div>
-            <div>
-              <Label className="text-xs">New Serial No</Label>
-              <Input
-                value={draft.NEW_SERIAL_NO}
-                onChange={(e) => setDraftKey("NEW_SERIAL_NO", e.target.value)}
-                className="h-9 text-xs font-mono"
-                placeholder="New serial"
+                value={draft.TOTAL_AMOUNT}
+                readOnly
+                className="h-9 bg-muted/50 text-xs"
+                placeholder="Auto calculated"
               />
             </div>
             <div>
@@ -1001,9 +1479,10 @@ function ProductChangeGrid({
               </div>
             </div>
             <div>
-              <Label className="text-xs">Changed Date & Time *</Label>
+              <Label className="text-xs">Changed Date & Time</Label>
               <Input
                 type="datetime-local"
+                min={nowDateTimeInput()}
                 value={draft.CHANGED_DATE}
                 onChange={(e) => setDraftKey("CHANGED_DATE", e.target.value)}
                 className="h-9 text-xs"
@@ -1028,18 +1507,271 @@ function ProductChangeGrid({
               />
             </div>
           </div>
-          <div className="mt-3 flex justify-end gap-2">
-            {editingKey && (
-              <Button type="button" variant="outline" size="sm" onClick={resetDraft}>
-                Cancel
-              </Button>
-            )}
-            <Button type="button" size="sm" onClick={handleSaveLine}>
-              {editingKey ? "Update Line" : "Add Line"}
-            </Button>
-          </div>
         </div>
       )}
+
+      {!disabled && (
+        <div className="order-3 flex justify-end gap-2">
+          {editingKey && (
+            <Button type="button" variant="outline" size="sm" onClick={resetDraft}>
+              Cancel
+            </Button>
+          )}
+          <Button type="button" size="sm" onClick={handleSaveLine}>
+            {editingKey ? "Update Line" : "Add Line"}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* before / after service photos                                      */
+/* ------------------------------------------------------------------ */
+
+function ServicePhotosPanel({
+  jcNo,
+  photos,
+  readOnly,
+  canManage,
+  onChanged,
+}: {
+  jcNo: string;
+  photos: any[];
+  readOnly: boolean;
+  canManage: boolean;
+  onChanged: () => void;
+}) {
+  const { toast } = useToast();
+  const [uploading, setUploading] = useState<"BEFORE" | "AFTER" | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [previews, setPreviews] = useState<Record<string, string>>({});
+  const requestedRef = useRef<Set<string>>(new Set());
+
+  const photoIds = photos
+    .map((p) => String(p.SNO ?? p.id ?? ""))
+    .filter(Boolean)
+    .join(",");
+
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      for (const p of photos) {
+        const sno = String(p.SNO ?? p.id ?? "");
+        if (!sno || requestedRef.current.has(sno)) continue;
+        requestedRef.current.add(sno);
+        try {
+          const res = await fetch(`${API_URL}/truck-service/photos/${sno}`);
+          if (!res.ok) continue;
+          const json = await res.json();
+          const b64 = json?.data?.CONTENT_DATA;
+          if (!b64 || cancelled) continue;
+          const type = json?.data?.CONTENT_TYPE || p.CONTENT_TYPE || "image/jpeg";
+          setPreviews((prev) =>
+            prev[sno] ? prev : { ...prev, [sno]: `data:${type};base64,${b64}` }
+          );
+        } catch {
+          /* preview unavailable; keep the placeholder */
+        }
+      }
+    };
+    load();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [photoIds]);
+
+  const handleUpload = async (
+    photoType: "BEFORE" | "AFTER",
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const input = e.target;
+    const file = input.files?.[0];
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      toast({
+        title: "Photo exceeds the 10 MB upload limit",
+        variant: "destructive",
+        duration: DEFAULT_TOAST_DURATION,
+      });
+      input.value = "";
+      return;
+    }
+    setUploading(photoType);
+    try {
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () =>
+          resolve(String(reader.result || "").split(",")[1] || "");
+        reader.onerror = () => reject(new Error("Failed to read the photo"));
+        reader.readAsDataURL(file);
+      });
+      if (!base64) throw new Error("Failed to read the photo");
+      const res = await fetch(`${API_URL}/truck-service/photos`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          JC_NO: jcNo,
+          PHOTO_TYPE: photoType,
+          FILE_NAME: file.name,
+          CONTENT_TYPE: file.type || "image/jpeg",
+          CONTENT_DATA: base64,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json?.message || "Failed to upload photo");
+      toast({
+        title: json?.message || "Photo uploaded",
+        duration: DEFAULT_TOAST_DURATION,
+      });
+      onChanged();
+    } catch (err: any) {
+      toast({
+        title: err?.message || "Failed to upload photo",
+        variant: "destructive",
+        duration: DEFAULT_TOAST_DURATION,
+      });
+    } finally {
+      setUploading(null);
+      input.value = "";
+    }
+  };
+
+  const handleDeletePhoto = async (sno: number) => {
+    setDeletingId(sno);
+    try {
+      const res = await fetch(`${API_URL}/truck-service/photos/${sno}`, {
+        method: "DELETE",
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json?.message || "Failed to remove photo");
+      toast({
+        title: json?.message || "Photo removed",
+        duration: DEFAULT_TOAST_DURATION,
+      });
+      setPreviews((prev) => {
+        const next = { ...prev };
+        delete next[String(sno)];
+        return next;
+      });
+      requestedRef.current.delete(String(sno));
+      onChanged();
+    } catch (err: any) {
+      toast({
+        title: err?.message || "Failed to remove photo",
+        variant: "destructive",
+        duration: DEFAULT_TOAST_DURATION,
+      });
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  return (
+    <div>
+      <div className="mb-3 flex items-center gap-2">
+        <Camera className="h-4 w-4 text-primary" />
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          Before / After Service Photos
+        </h3>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        {(["BEFORE", "AFTER"] as const).map((type) => {
+          const list = photos.filter(
+            (p) => String(p.PHOTO_TYPE || "").trim().toUpperCase() === type
+          );
+          return (
+            <div key={type} className="rounded-lg border bg-muted/20 p-3">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold">
+                  {type === "BEFORE" ? "Before Service" : "After Service"} ({list.length})
+                </p>
+                {!readOnly && canManage && (
+                  <label
+                    className={`inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border bg-background px-2.5 text-xs font-medium hover:bg-muted ${
+                      uploading ? "pointer-events-none opacity-60" : ""
+                    }`}
+                  >
+                    {uploading === type ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Upload className="h-3.5 w-3.5" />
+                    )}
+                    Upload
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      disabled={Boolean(uploading)}
+                      onChange={(e) => handleUpload(type, e)}
+                    />
+                  </label>
+                )}
+              </div>
+              {list.length === 0 ? (
+                <p className="py-4 text-center text-[11px] text-muted-foreground">
+                  No {type === "BEFORE" ? "before" : "after"} service photos uploaded.
+                </p>
+              ) : (
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {list.map((p: any) => {
+                    const sno = Number(p.SNO ?? p.id);
+                    const src = previews[String(sno)];
+                    return (
+                      <div
+                        key={sno}
+                        className="group relative overflow-hidden rounded-md border bg-background"
+                      >
+                        {src ? (
+                          <a
+                            href={src}
+                            target="_blank"
+                            rel="noreferrer"
+                            title={p.FILE_NAME || "View photo"}
+                          >
+                            <img
+                              src={src}
+                              alt={p.FILE_NAME || "Service photo"}
+                              className="h-24 w-full object-cover"
+                            />
+                          </a>
+                        ) : (
+                          <div className="flex h-24 items-center justify-center text-[10px] text-muted-foreground">
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          </div>
+                        )}
+                        <p
+                          className="truncate px-1.5 py-1 text-[10px] text-muted-foreground"
+                          title={p.FILE_NAME || ""}
+                        >
+                          {p.FILE_NAME}
+                        </p>
+                        {!readOnly && canManage && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeletePhoto(sno)}
+                            disabled={deletingId === sno}
+                            className="absolute right-1 top-1 rounded bg-background/90 p-1 text-destructive shadow-sm hover:bg-destructive/10 disabled:opacity-50"
+                            title="Remove photo"
+                          >
+                            {deletingId === sno ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Trash2 className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -1055,8 +1787,13 @@ export default function TruckServicePage() {
 
   const { items, loading } = useAppSelector((s: any) => s.truckService);
   const authUser = useAppSelector((s: any) => s.auth.user);
-  const role = String(authUser?.role || "").toLowerCase();
-  const isApprover = ["admin", "manager", "super admin", "super admin 02"].includes(role);
+  /* Job cards are raised / edited / submitted and completed by the transport
+     office and workshop mechanics. Approval, rejection and deletion stay on
+     the transport office (Admin / Manager / super Admin). Everyone else gets
+     the name-scoped list and read-only job cards. */
+  const canManage = useFleetManage();
+  const canEditJobCard = useFleetJobCardEditor();
+  const isApprover = canManage;
 
   /* The product-change line is stamped with the logged-in user; it is shown
      read-only so the changer can never be picked manually. */
@@ -1101,21 +1838,41 @@ export default function TruckServicePage() {
   const { data: serviceTypeRows } = useApiQuery("truck-service-types", () =>
     fetchList(`${API_URL}/truck-service/service-types`)
   );
-  const { data: installedRows } = useApiQuery(
-    ["truck-service-installed", form.TRUCK_ID],
+  const { data: priorityRows } = useApiQuery("truck-service-priorities", () =>
+    fetchList(`${API_URL}/priority-master?status=AC`)
+  );
+  const { data: productRows } = useApiQuery("truck-service-products", () =>
+    fetchList(`${API_URL}/truck-service/product-options`)
+  );
+  const { data: jobCardStatusRows } = useApiQuery(
+    "truck-service-job-card-statuses",
+    () => fetchList(`${API_URL}/status-master/load?category=TRUCK_SERVICE_JOB_CARD`)
+  );
+  const { data: photoRows, refetch: refetchPhotos } = useApiQuery(
+    ["truck-service-photos", form.jcNo],
     () =>
       fetchList(
-        `${API_URL}/truck-service/installed-products?truckId=${encodeURIComponent(
-          String(form.TRUCK_ID)
+        `${API_URL}/truck-service/photos?jcNo=${encodeURIComponent(
+          String(form.jcNo || "")
         )}`
       ),
-    { enabled: Boolean(form.TRUCK_ID) }
+    { enabled: Boolean(form.jcNo) }
   );
 
   const trucks = useMemo(() => (truckRows || []) as any[], [truckRows]);
+  const selectedTruckType = useMemo(() => {
+    const t = trucks.find((x) => String(x.TRUCK_ID) === String(form.TRUCK_ID));
+    return t?.TRUCK_TYPE_NAME || form.TRUCK_TYPE_NAME || "";
+  }, [trucks, form.TRUCK_ID, form.TRUCK_TYPE_NAME]);
   const employees = useMemo(() => (employeeRows || []) as any[], [employeeRows]);
   const serviceTypes = useMemo(() => (serviceTypeRows || []) as any[], [serviceTypeRows]);
-  const installed = useMemo(() => (installedRows || []) as any[], [installedRows]);
+  const priorities = useMemo(() => (priorityRows || []) as any[], [priorityRows]);
+  const products = useMemo(() => (productRows || []) as any[], [productRows]);
+  const jobCardStatuses = useMemo(() => {
+    const rows = (jobCardStatusRows || []) as any[];
+    return rows.length ? rows : JOB_CARD_STATUS_FALLBACK;
+  }, [jobCardStatusRows]);
+  const photos = useMemo(() => (photoRows || []) as any[], [photoRows]);
 
   const reloadList = useCallback(() => {
     dispatch(fetchTruckServiceJobCards({}));
@@ -1128,7 +1885,7 @@ export default function TruckServicePage() {
   const status = statusOf(form.STATUS_ENTRY);
   const isEditable = status === "DR" || status === "RJ";
   const headerReadOnly = viewOnly || !isEditable;
-  const canComplete = !viewOnly && status === "AP";
+  const canComplete = !viewOnly && canEditJobCard && status === "AP";
   const completionReadOnly = !canComplete;
   const canPrint = Boolean(form.jcNo);
 
@@ -1148,6 +1905,15 @@ export default function TruckServicePage() {
   const addDeletedLineId = (id: number) =>
     setDeletedLineIds((ids) => (ids.includes(id) ? ids : [...ids, id]));
 
+  const updateLineSerial = (
+    key: string,
+    field: "OLD_SERIAL_NO" | "NEW_SERIAL_NO",
+    value: string
+  ) =>
+    setLines((prev) =>
+      prev.map((l) => (l.key === key ? { ...l, [field]: value } : l))
+    );
+
   const loadJobCard = async (jcNo: string) => {
     setFormLoading(true);
     try {
@@ -1159,7 +1925,27 @@ export default function TruckServicePage() {
           key: `saved-${d.JC_DTL_ID || d.id || d.LINE_NO}`,
           JC_DTL_ID: d.JC_DTL_ID || d.id,
           LINE_NO: d.LINE_NO,
+          PRODUCT_ID: d.PRODUCT_ID ? Number(d.PRODUCT_ID) : "",
           PRODUCT_NAME: d.PRODUCT_NAME || "",
+          PRODUCT_CODE: d.PRODUCT_CODE || "",
+          WORK_DESCRIPTION: d.WORK_DESCRIPTION || "",
+          REQUIRED_QUANTITY:
+            d.REQUIRED_QUANTITY === null || d.REQUIRED_QUANTITY === undefined
+              ? ""
+              : String(d.REQUIRED_QUANTITY),
+          AVAILABLE_STOCK:
+            d.AVAILABLE_STOCK === null || d.AVAILABLE_STOCK === undefined
+              ? ""
+              : String(d.AVAILABLE_STOCK),
+          UNIT: d.UNIT || "",
+          ESTIMATED_PRICE:
+            d.ESTIMATED_PRICE === null || d.ESTIMATED_PRICE === undefined
+              ? ""
+              : String(d.ESTIMATED_PRICE),
+          TOTAL_AMOUNT:
+            d.TOTAL_AMOUNT === null || d.TOTAL_AMOUNT === undefined
+              ? ""
+              : String(d.TOTAL_AMOUNT),
           PRODUCT_AMOUNT:
             d.PRODUCT_AMOUNT === null || d.PRODUCT_AMOUNT === undefined
               ? ""
@@ -1187,6 +1973,7 @@ export default function TruckServicePage() {
   };
 
   const openAdd = () => {
+    if (!canEditJobCard) return;
     refetchTrucks();
     setViewOnly(false);
     setForm(emptyForm());
@@ -1199,7 +1986,7 @@ export default function TruckServicePage() {
   const openJobCard = async (item: any, readOnlyView: boolean) => {
     refetchTrucks();
     const jcNo = item.jcNo || item.JC_NO;
-    setViewOnly(readOnlyView);
+    setViewOnly(readOnlyView || !canEditJobCard);
     setMode("form");
     await loadJobCard(jcNo);
   };
@@ -1210,6 +1997,7 @@ export default function TruckServicePage() {
       ...f,
       TRUCK_ID: value,
       TRUCK_NO: truck?.TRUCK_NO || "",
+      TRUCK_TYPE_NAME: truck?.TRUCK_TYPE_NAME || "",
       DRIVER_EMP_ID: truck?.DRIVER_EMP_ID ? String(truck.DRIVER_EMP_ID) : "",
       DRIVER_NAME: truck?.DRIVER_NAME || "",
       DRIVER_PHONE: truck?.DRIVER_PHONE || "",
@@ -1232,14 +2020,19 @@ export default function TruckServicePage() {
     for (let i = 0; i < lines.length; i++) {
       const l = lines[i];
       if (!l.PRODUCT_NAME.trim()) return `Product is required on line ${i + 1}`;
-      const amount = numOrNull(l.PRODUCT_AMOUNT);
+      const amount = numOrNull(l.TOTAL_AMOUNT || l.PRODUCT_AMOUNT);
       if (amount !== null && amount < 0) {
         return `Amount cannot be negative on line ${i + 1}`;
       }
-      if (!l.OLD_SERIAL_NO && !l.NEW_SERIAL_NO) {
-        return `Old or new serial number is required on line ${i + 1}`;
+      if (!l.REQUIRED_QUANTITY || !l.REQUIRED_QUANTITY.trim()) {
+        return `Required quantity is required on line ${i + 1}`;
       }
-      if (!l.CHANGED_DATE) return `Changed date is required on line ${i + 1}`;
+      {
+        const qty = numOrNull(l.REQUIRED_QUANTITY);
+        if (qty === null || qty < 0 || !Number.isInteger(qty)) {
+          return `Required quantity must be a whole number on line ${i + 1}`;
+        }
+      }
     }
     return null;
   };
@@ -1256,6 +2049,39 @@ export default function TruckServicePage() {
     SERVICE_TYPE_ID: form.SERVICE_TYPE_ID ? Number(form.SERVICE_TYPE_ID) : null,
     PROBLEM: form.PROBLEM?.trim() || null,
     REMARKS: form.REMARKS?.trim() || null,
+    SERVICE_PRIORITY_ID: form.SERVICE_PRIORITY_ID ? Number(form.SERVICE_PRIORITY_ID) : null,
+    EXPECTED_COMPLETION_DATE: form.EXPECTED_COMPLETION_DATE || null,
+    CURRENT_FUEL_LEVEL:
+      form.CURRENT_FUEL_LEVEL === "" || form.CURRENT_FUEL_LEVEL === null
+        ? null
+        : Number(form.CURRENT_FUEL_LEVEL),
+    INSPECTION_ENGINE_CONDITION: form.INSPECTION_ENGINE_CONDITION || null,
+    INSPECTION_BRAKE_CONDITION: form.INSPECTION_BRAKE_CONDITION || null,
+    INSPECTION_TYRE_CONDITION: form.INSPECTION_TYRE_CONDITION || null,
+    INSPECTION_BATTERY_CONDITION: form.INSPECTION_BATTERY_CONDITION || null,
+    INSPECTION_CLUTCH_CONDITION: form.INSPECTION_CLUTCH_CONDITION || null,
+    INSPECTION_GEARBOX_CONDITION: form.INSPECTION_GEARBOX_CONDITION || null,
+    INSPECTION_SUSPENSION_CONDITION: form.INSPECTION_SUSPENSION_CONDITION || null,
+    INSPECTION_LIGHTS_CONDITION: form.INSPECTION_LIGHTS_CONDITION || null,
+    INSPECTION_OIL_LEVEL: form.INSPECTION_OIL_LEVEL || null,
+    INSPECTION_COOLANT_LEVEL: form.INSPECTION_COOLANT_LEVEL || null,
+    INSPECTION_REMARKS: form.INSPECTION_REMARKS?.trim() || null,
+    INSPECTION_CONDITION: form.INSPECTION_CONDITION || null,
+    WORK_CATEGORY: form.WORK_CATEGORY || null,
+    WORK_DESCRIPTION: form.WORK_DESCRIPTION?.trim() || null,
+    WORK_MECHANIC: form.WORK_MECHANIC || null,
+    LABOUR_HOURS: form.LABOUR_HOURS === "" || form.LABOUR_HOURS === null ? null : Number(form.LABOUR_HOURS),
+    WORK_REMARKS: form.WORK_REMARKS?.trim() || null,
+    SERVICE_REPLACED_PARTS: form.SERVICE_REPLACED_PARTS?.trim() || null,
+    TOTAL_SPARE_PARTS_COST:
+      form.TOTAL_SPARE_PARTS_COST === "" || form.TOTAL_SPARE_PARTS_COST === null
+        ? null
+        : Number(form.TOTAL_SPARE_PARTS_COST),
+    OTHER_CHARGES:
+      form.OTHER_CHARGES === "" || form.OTHER_CHARGES === null
+        ? null
+        : Number(form.OTHER_CHARGES),
+    FINAL_INSPECTION_REMARKS: form.FINAL_INSPECTION_REMARKS?.trim() || null,
     LINK_ID: linkPagesId,
   });
 
@@ -1286,9 +2112,29 @@ export default function TruckServicePage() {
         JC_NO: jcNo,
         JC_DTL_ID: line.JC_DTL_ID,
         LINE_NO: line.LINE_NO,
+        PRODUCT_ID: line.PRODUCT_ID === "" ? null : line.PRODUCT_ID,
         PRODUCT_NAME: line.PRODUCT_NAME,
+        PRODUCT_CODE: line.PRODUCT_CODE || null,
+        WORK_DESCRIPTION: line.WORK_DESCRIPTION || null,
+        REQUIRED_QUANTITY:
+          line.REQUIRED_QUANTITY === "" ? null : Number(line.REQUIRED_QUANTITY),
+        AVAILABLE_STOCK:
+          line.AVAILABLE_STOCK === "" ? null : line.AVAILABLE_STOCK,
+        UNIT: line.UNIT || null,
+        ESTIMATED_PRICE:
+          line.ESTIMATED_PRICE === "" ? null : line.ESTIMATED_PRICE,
+        TOTAL_AMOUNT:
+          line.TOTAL_AMOUNT === ""
+            ? line.PRODUCT_AMOUNT === ""
+              ? null
+              : line.PRODUCT_AMOUNT
+            : line.TOTAL_AMOUNT,
         PRODUCT_AMOUNT:
-          line.PRODUCT_AMOUNT === "" ? null : line.PRODUCT_AMOUNT,
+          line.TOTAL_AMOUNT !== ""
+            ? line.TOTAL_AMOUNT
+            : line.PRODUCT_AMOUNT === ""
+              ? null
+              : line.PRODUCT_AMOUNT,
         OLD_SERIAL_NO: line.OLD_SERIAL_NO || null,
         NEW_SERIAL_NO: line.NEW_SERIAL_NO || null,
         /* Changed by is stamped by the server from the logged-in session. */
@@ -1308,6 +2154,7 @@ export default function TruckServicePage() {
   };
 
   const handleSave = async () => {
+    if (!canEditJobCard) return;
     setSaving(true);
     try {
       const jcNo = await persistJobCard();
@@ -1326,6 +2173,7 @@ export default function TruckServicePage() {
   };
 
   const handleSubmit = async () => {
+    if (!canEditJobCard) return;
     setSaving(true);
     try {
       const jcNo = await persistJobCard();
@@ -1450,13 +2298,18 @@ export default function TruckServicePage() {
   };
 
   const handleComplete = async () => {
-    if (!form.jcNo) return;
+    if (!form.jcNo || !canEditJobCard) return;
     if (!form.SERVICE_DONE_DATE) {
       toast({ title: "Service date is required", variant: "destructive", duration: DEFAULT_TOAST_DURATION });
       return;
     }
-    if (numOrNull(form.SERVICE_DONE_ODOMETER) === null) {
+    const doneOdometer = numOrNull(form.SERVICE_DONE_ODOMETER);
+    if (doneOdometer === null) {
       toast({ title: "Service odometer is required", variant: "destructive", duration: DEFAULT_TOAST_DURATION });
+      return;
+    }
+    if (doneOdometer < 0) {
+      toast({ title: "Service odometer cannot be negative", variant: "destructive", duration: DEFAULT_TOAST_DURATION });
       return;
     }
     if (!String(form.WORK_DONE || "").trim()) {
@@ -1471,8 +2324,37 @@ export default function TruckServicePage() {
       return;
     }
 
+    /* A new serial number must be unique within the job card. */
+    const seenNewSerials = new Map<string, number>();
+    for (let i = 0; i < lines.length; i++) {
+      const serial = String(lines[i].NEW_SERIAL_NO || "").trim().toLowerCase();
+      if (!serial) continue;
+      if (seenNewSerials.has(serial)) {
+        toast({
+          title: `New serial number is duplicated on lines ${seenNewSerials.get(serial)! + 1} and ${i + 1}`,
+          variant: "destructive",
+          duration: DEFAULT_TOAST_DURATION,
+        });
+        return;
+      }
+      seenNewSerials.set(serial, i);
+    }
+
     setSaving(true);
     try {
+      /* Serial numbers are captured here, at completion, and posted to the
+         truck's installed-product ledger by COMPLETE_TRUCK_SERVICE_JOB_CARD. */
+      for (const line of lines) {
+        if (!line.JC_DTL_ID) continue;
+        await dispatch(
+          updateTruckServiceJobCardDtlSerial({
+            id: line.JC_DTL_ID,
+            OLD_SERIAL_NO: String(line.OLD_SERIAL_NO || "").trim() || null,
+            NEW_SERIAL_NO: String(line.NEW_SERIAL_NO || "").trim() || null,
+          })
+        ).unwrap();
+      }
+
       await dispatch(
         completeTruckServiceJobCard({
           jcNo: form.jcNo,
@@ -1508,7 +2390,7 @@ export default function TruckServicePage() {
   };
 
   const confirmDelete = async () => {
-    if (!deleteTarget) return;
+    if (!canManage || !deleteTarget) return;
     const jcNo = deleteTarget.jcNo || deleteTarget.JC_NO;
     try {
       await dispatch(deleteTruckServiceJobCard(jcNo)).unwrap();
@@ -1584,9 +2466,11 @@ export default function TruckServicePage() {
               Job cards, product replacements and approval-gated service completion
             </p>
           </div>
-          <Button onClick={openAdd} className="bg-primary text-primary-foreground hover:bg-primary/90">
-            <Plus className="mr-2 h-4 w-4" /> Add Job Card
-          </Button>
+          {canEditJobCard && (
+            <Button onClick={openAdd} className="bg-primary text-primary-foreground hover:bg-primary/90">
+              <Plus className="mr-2 h-4 w-4" /> Add Job Card
+            </Button>
+          )}
         </div>
 
         <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-5">
@@ -1706,7 +2590,8 @@ export default function TruckServicePage() {
                   ) : (
                     paginated.map((item: TruckServiceGridData, idx: number) => {
                       const s = statusOf(item.STATUS_ENTRY);
-                      const editable = s === "DR" || s === "RJ";
+                      const editable = canEditJobCard && (s === "DR" || s === "RJ");
+                      const deletable = canManage && (s === "DR" || s === "RJ");
                       return (
                         <tr key={item.id || item.JC_NO || idx} className="border-b transition-colors last:border-0 hover:bg-muted/30">
                           <td className="p-3">
@@ -1749,7 +2634,7 @@ export default function TruckServicePage() {
                                   <Pencil className="h-4 w-4 text-muted-foreground" />
                                 </button>
                               )}
-                              {s === "AP" && (
+                              {canEditJobCard && s === "AP" && (
                                 <button
                                   type="button"
                                   onClick={() => openJobCard(item, false)}
@@ -1759,7 +2644,7 @@ export default function TruckServicePage() {
                                   <CheckCircle2 className="h-4 w-4 text-emerald-600" />
                                 </button>
                               )}
-                              {editable && (
+                              {deletable && (
                                 <button
                                   type="button"
                                   onClick={() => setDeleteTarget(item)}
@@ -1789,7 +2674,14 @@ export default function TruckServicePage() {
                             {item.PROBLEM || "—"}
                           </td>
                           <td className="p-3 text-center text-xs font-semibold">{item.PRODUCT_LINE_COUNT ?? 0}</td>
-                          <td className="p-3"><StatusPill entry={item.STATUS_ENTRY} /></td>
+                          <td className="p-3">
+                            <StatusPill entry={item.STATUS_ENTRY} />
+                            {item.JOB_CARD_STATUS ? (
+                              <span className="mt-1 block text-[10px] font-medium text-muted-foreground">
+                                {jobCardStatusLabel(item.JOB_CARD_STATUS, jobCardStatuses)}
+                              </span>
+                            ) : null}
+                          </td>
                           <td className="p-3 text-xs">
                             {item.SERVICE_DONE_DATE ? (
                               <>
@@ -1918,7 +2810,7 @@ export default function TruckServicePage() {
                 </Button>
               </>
             )}
-            {(status === "DR" || status === "RJ") && (
+            {canEditJobCard && (status === "DR" || status === "RJ") && (
               <Button
                 variant="outline"
                 size="sm"
@@ -1928,7 +2820,7 @@ export default function TruckServicePage() {
                 <Pencil className="mr-1 h-4 w-4" /> Edit
               </Button>
             )}
-            {status === "AP" && (
+            {canEditJobCard && status === "AP" && (
               <Button
                 variant="outline"
                 size="sm"
@@ -1955,7 +2847,9 @@ export default function TruckServicePage() {
           lines={lines}
           trucks={trucks}
           serviceTypes={serviceTypes}
+          priorities={priorities}
           employees={employees}
+          jobCardStatuses={jobCardStatuses}
         />
 
         <ApprovalDialog
@@ -2014,12 +2908,12 @@ export default function TruckServicePage() {
               <Printer className="mr-1 h-4 w-4" /> Print
             </Button>
           )}
-          {viewOnly && isEditable && (
+          {viewOnly && isEditable && canEditJobCard && (
             <Button variant="outline" size="sm" onClick={() => setViewOnly(false)} className="h-9">
               <Pencil className="mr-1 h-4 w-4" /> Edit
             </Button>
           )}
-          {!viewOnly && isEditable && (
+          {!viewOnly && isEditable && canEditJobCard && (
             <>
               <Button variant="outline" size="sm" onClick={handleSave} disabled={saving || formLoading} className="h-9">
                 {saving ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : null}
@@ -2049,7 +2943,7 @@ export default function TruckServicePage() {
           </div>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div>
-              <Label className="text-xs">Truck *</Label>
+              <Label className="text-xs">Vehicle Number *</Label>
               <Select
                 value={form.TRUCK_ID ? String(form.TRUCK_ID) : ""}
                 onValueChange={handleTruckChange}
@@ -2068,9 +2962,19 @@ export default function TruckServicePage() {
               </Select>
             </div>
             <div>
-              <Label className="text-xs">JC Date</Label>
+              <Label className="text-xs">Vehicle Type</Label>
+              <div
+                className="flex h-9 items-center gap-1.5 rounded-md border bg-muted/50 px-2 text-xs text-muted-foreground"
+                title="Auto fetched from the selected vehicle"
+              >
+                <span className="truncate">{selectedTruckType || "—"}</span>
+              </div>
+            </div>
+            <div>
+              <Label className="text-xs">Service Date</Label>
               <Input
                 type="date"
+                min={todayInput()}
                 value={form.JC_DATE}
                 onChange={(e) => setFormKey("JC_DATE", e.target.value)}
                 disabled={headerReadOnly}
@@ -2081,6 +2985,7 @@ export default function TruckServicePage() {
               <Label className="text-xs">Reported Time</Label>
               <Input
                 type="datetime-local"
+                min={nowDateTimeInput()}
                 value={form.REPORTED_TIME}
                 onChange={(e) => setFormKey("REPORTED_TIME", e.target.value)}
                 disabled={headerReadOnly}
@@ -2107,6 +3012,50 @@ export default function TruckServicePage() {
               </Select>
             </div>
             <div>
+              <Label className="text-xs">Service Priority</Label>
+              <Select
+                value={form.SERVICE_PRIORITY_ID || ""}
+                onValueChange={(v) => setFormKey("SERVICE_PRIORITY_ID", v)}
+                disabled={headerReadOnly}
+              >
+                <SelectTrigger className="h-9 text-xs">
+                  <SelectValue placeholder="Select priority" />
+                </SelectTrigger>
+                <SelectContent>
+                  {priorities.map((p) => (
+                    <SelectItem key={p.PRIORITY_ID} value={String(p.PRIORITY_ID)}>
+                      {p.PRIORITY_NAME || p.PRIORITY_CODE || p.PRIORITY_ID}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div>
+              <Label className="text-xs">Expected Completion Date</Label>
+              <Input
+                type="date"
+                min={todayInput()}
+                value={form.EXPECTED_COMPLETION_DATE || ""}
+                onChange={(e) => setFormKey("EXPECTED_COMPLETION_DATE", e.target.value)}
+                disabled={headerReadOnly}
+                className="h-9 text-xs"
+              />
+            </div>
+            <div>
+              <Label className="text-xs">Current Fuel Level (%)</Label>
+              <Input
+                type="number"
+                min={0}
+                max={100}
+                step="0.01"
+                value={form.CURRENT_FUEL_LEVEL || ""}
+                onChange={(e) => setFormKey("CURRENT_FUEL_LEVEL", e.target.value)}
+                disabled={headerReadOnly}
+                className="h-9 text-xs"
+                placeholder="e.g. 65"
+              />
+            </div>
+            <div>
               <Label className="text-xs">Driver Name</Label>
               <Input value={form.DRIVER_NAME || ""} readOnly disabled className="h-9 bg-muted/40 text-xs" placeholder="Auto from driver mapping" />
             </div>
@@ -2115,22 +3064,49 @@ export default function TruckServicePage() {
               <Input value={form.DRIVER_PHONE || ""} readOnly disabled className="h-9 bg-muted/40 text-xs" placeholder="Auto from driver mapping" />
             </div>
             <div>
-              <Label className="text-xs">Odometer (Km)</Label>
-              <Input
-                type="number"
-                min={0}
-                value={form.ODOMETER}
-                onChange={(e) => setFormKey("ODOMETER", e.target.value)}
-                disabled={headerReadOnly}
-                className="h-9 text-xs"
-                placeholder="Reported km"
-              />
+              <Label className="text-xs">Current Odometer (KM)</Label>
+              <div className="relative">
+                <Input
+                  type="number"
+                  min={0}
+                  value={form.ODOMETER}
+                  onChange={(e) => setFormKey("ODOMETER", e.target.value)}
+                  disabled={headerReadOnly}
+                  className="h-9 text-xs pr-10"
+                  placeholder="Reported km"
+                />
+                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Km
+                </span>
+              </div>
             </div>
             <div>
               <Label className="text-xs">Status</Label>
               <div className="flex h-9 items-center">
                 <StatusPill entry={form.STATUS_ENTRY} />
               </div>
+            </div>
+            <div>
+              <Label className="text-xs">Job Card Status</Label>
+              <Select
+                value={form.JOB_CARD_STATUS || "OPEN"}
+                onValueChange={(v) => setFormKey("JOB_CARD_STATUS", v)}
+                disabled={headerReadOnly}
+              >
+                <SelectTrigger className="h-9 text-xs">
+                  <SelectValue placeholder="Select status" />
+                </SelectTrigger>
+                <SelectContent>
+                  {jobCardStatuses.map((s: any) => {
+                    const code = s.STATUS_CODE || s.statusCode;
+                    return (
+                      <SelectItem key={code} value={code}>
+                        {s.STATUS_NAME || s.statusName || code}
+                      </SelectItem>
+                    );
+                  })}
+                </SelectContent>
+              </Select>
             </div>
             <div className="sm:col-span-2 lg:col-span-3">
               <Label className="text-xs">Problem / Complaint *</Label>
@@ -2155,12 +3131,146 @@ export default function TruckServicePage() {
           </div>
         </section>
 
+        {/* 2. inspection details */}
+        <section className="rounded-xl border bg-card p-4 shadow-sm sm:p-6">
+          <div className="mb-4 flex items-center gap-2">
+            <ClipboardList className="h-4 w-4 text-primary" />
+            <h2 className="text-sm font-semibold uppercase tracking-wider">Inspection Details</h2>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {INSPECTION_FIELDS.map(([label, key]) => (
+              <div key={key}>
+                <Label className="text-xs">{label}</Label>
+                <Input
+                  value={form[key] || ""}
+                  onChange={(e) => setFormKey(key, e.target.value)}
+                  disabled={headerReadOnly}
+                  className="h-9 text-xs"
+                  placeholder="Optional"
+                />
+              </div>
+            ))}
+            <div>
+              <Label className="text-xs">Condition</Label>
+              <Select
+                value={form.INSPECTION_CONDITION || ""}
+                onValueChange={(v) => setFormKey("INSPECTION_CONDITION", v)}
+                disabled={headerReadOnly}
+              >
+                <SelectTrigger className="h-9 text-xs">
+                  <SelectValue placeholder="Select condition" />
+                </SelectTrigger>
+                <SelectContent>
+                  {INSPECTION_CONDITION_OPTIONS.map((c) => (
+                    <SelectItem key={c} value={c}>
+                      {c}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="sm:col-span-3">
+              <Label className="text-xs">Inspection Remarks</Label>
+              <Textarea
+                value={form.INSPECTION_REMARKS || ""}
+                onChange={(e) => setFormKey("INSPECTION_REMARKS", e.target.value)}
+                disabled={headerReadOnly}
+                className="min-h-[60px] text-xs"
+                placeholder="Inspection remarks"
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* 3. service work details */}
+        <section className="rounded-xl border bg-card p-4 shadow-sm sm:p-6">
+          <div className="mb-4 flex items-center gap-2">
+            <Wrench className="h-4 w-4 text-primary" />
+            <h2 className="text-sm font-semibold uppercase tracking-wider">Service Work Details</h2>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <div>
+              <Label className="text-xs">Work Category</Label>
+              <Select
+                value={form.WORK_CATEGORY || ""}
+                onValueChange={(v) => setFormKey("WORK_CATEGORY", v)}
+                disabled={headerReadOnly}
+              >
+                <SelectTrigger className="h-9 text-xs">
+                  <SelectValue placeholder="Select category" />
+                </SelectTrigger>
+                <SelectContent>
+                  {WORK_CATEGORY_OPTIONS.map((c) => (
+                    <SelectItem key={c} value={c}>
+                      {c}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div>
+              <Label className="text-xs">Mechanic Name</Label>
+              <Input
+                value={form.WORK_MECHANIC || ""}
+                onChange={(e) => setFormKey("WORK_MECHANIC", e.target.value)}
+                disabled={headerReadOnly}
+                className="h-9 text-xs"
+                placeholder="Mechanic"
+              />
+            </div>
+            <div>
+              <Label className="text-xs">Labour Hours</Label>
+              <Input
+                type="number"
+                min={0}
+                step="0.5"
+                value={form.LABOUR_HOURS || ""}
+                onChange={(e) => setFormKey("LABOUR_HOURS", e.target.value)}
+                disabled={headerReadOnly}
+                className="h-9 text-xs"
+              />
+            </div>
+            <div>
+              <Label className="text-xs">Labour Cost</Label>
+              <Input
+                type="number"
+                min={0}
+                step="0.01"
+                value={form.SERVICE_COST || ""}
+                onChange={(e) => setFormKey("SERVICE_COST", e.target.value)}
+                disabled={headerReadOnly}
+                className="h-9 text-xs"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <Label className="text-xs">Work Description</Label>
+              <Textarea
+                value={form.WORK_DESCRIPTION || ""}
+                onChange={(e) => setFormKey("WORK_DESCRIPTION", e.target.value)}
+                disabled={headerReadOnly}
+                className="min-h-[60px] text-xs"
+                placeholder="Describe the work"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <Label className="text-xs">Work Remarks</Label>
+              <Textarea
+                value={form.WORK_REMARKS || ""}
+                onChange={(e) => setFormKey("WORK_REMARKS", e.target.value)}
+                disabled={headerReadOnly}
+                className="min-h-[50px] text-xs"
+                placeholder="Work remarks"
+              />
+            </div>
+          </div>
+        </section>
+
         {/* 2. product changes */}
         <section className="rounded-xl border bg-card p-4 shadow-sm sm:p-6">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Package className="h-4 w-4 text-primary" />
-              <h2 className="text-sm font-semibold uppercase tracking-wider">Product Changes</h2>
+              <h2 className="text-sm font-semibold uppercase tracking-wider">Product / Work Lines</h2>
             </div>
             <p className="text-[11px] text-muted-foreground">
               Serial numbers are posted to the truck parts ledger only after the service is completed.
@@ -2169,8 +3279,8 @@ export default function TruckServicePage() {
           <ProductChangeGrid
             lines={lines}
             setLines={setLines}
+            products={products}
             employees={employees}
-            installed={installed}
             changedByEmpId={sessionEmpId}
             changedByName={sessionEmpName}
             disabled={headerReadOnly}
@@ -2191,6 +3301,14 @@ export default function TruckServicePage() {
             </div>
 
             <div className="grid gap-3 text-xs sm:grid-cols-3">
+              <div>
+                <p className="text-[10px] font-semibold uppercase text-muted-foreground">Submitted By</p>
+                <p className="mt-1 font-semibold">{form.SUBMITTED_BY || "—"}</p>
+              </div>
+              <div>
+                <p className="text-[10px] font-semibold uppercase text-muted-foreground">Submitted On</p>
+                <p className="mt-1 font-semibold">{form.SUBMITTED_DATE ? fmtDT(form.SUBMITTED_DATE) : "—"}</p>
+              </div>
               <div>
                 <p className="text-[10px] font-semibold uppercase text-muted-foreground">Approval Status</p>
                 <p className="mt-1 font-semibold">{form.SECTION_HEAD_RESPONSE_STATUS || "Pending"}</p>
@@ -2219,7 +3337,7 @@ export default function TruckServicePage() {
               <div className="mt-4 border-t pt-4">
                 {isApprover ? (
                   <>
-                    <Label className="text-xs">Approval / Rejection Remarks</Label>
+                    <Label className="text-xs">Approval / Rejection Remarks *</Label>
                     <Textarea
                       value={approvalRemarks}
                       onChange={(e) => setApprovalRemarks(e.target.value)}
@@ -2256,6 +3374,7 @@ export default function TruckServicePage() {
                 <Label className="text-xs">Service Date & Time *</Label>
                 <Input
                   type="datetime-local"
+                  min={nowDateTimeInput()}
                   value={form.SERVICE_DONE_DATE}
                   onChange={(e) => setFormKey("SERVICE_DONE_DATE", e.target.value)}
                   disabled={completionReadOnly}
@@ -2263,18 +3382,24 @@ export default function TruckServicePage() {
                 />
               </div>
               <div>
-                <Label className="text-xs">Service Odometer (Km) *</Label>
-                <Input
-                  type="number"
-                  min={0}
-                  value={form.SERVICE_DONE_ODOMETER}
-                  onChange={(e) => setFormKey("SERVICE_DONE_ODOMETER", e.target.value)}
-                  disabled={completionReadOnly}
-                  className="h-9 text-xs"
-                />
+                <Label className="text-xs">Service Odometer *</Label>
+                <div className="relative">
+                  <Input
+                    type="number"
+                    min={0}
+                    value={form.SERVICE_DONE_ODOMETER}
+                    onChange={(e) => setFormKey("SERVICE_DONE_ODOMETER", e.target.value)}
+                    disabled={completionReadOnly}
+                    className="h-9 text-xs pr-10"
+                    placeholder="0"
+                  />
+                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Km
+                  </span>
+                </div>
               </div>
               <div>
-                <Label className="text-xs">Serviced By</Label>
+                <Label className="text-xs">Serviced By *</Label>
                 <div
                   className="flex h-9 items-center gap-1.5 rounded-md border bg-muted/50 px-2 text-xs text-muted-foreground"
                   title="Taken from the logged-in user and cannot be changed"
@@ -2284,12 +3409,38 @@ export default function TruckServicePage() {
                 </div>
               </div>
               <div>
-                <Label className="text-xs">Service Cost</Label>
+                <Label className="text-xs">Total Labour Cost</Label>
                 <Input
                   type="number"
                   min={0}
                   value={form.SERVICE_COST}
                   onChange={(e) => setFormKey("SERVICE_COST", e.target.value)}
+                  disabled={completionReadOnly}
+                  className="h-9 text-xs"
+                  placeholder="0.00"
+                />
+              </div>
+              <div>
+                <Label className="text-xs">Total Spare Parts Cost</Label>
+                <Input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={form.TOTAL_SPARE_PARTS_COST || ""}
+                  onChange={(e) => setFormKey("TOTAL_SPARE_PARTS_COST", e.target.value)}
+                  disabled={completionReadOnly}
+                  className="h-9 text-xs"
+                  placeholder="0.00"
+                />
+              </div>
+              <div>
+                <Label className="text-xs">Other Charges</Label>
+                <Input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={form.OTHER_CHARGES || ""}
+                  onChange={(e) => setFormKey("OTHER_CHARGES", e.target.value)}
                   disabled={completionReadOnly}
                   className="h-9 text-xs"
                   placeholder="0.00"
@@ -2310,10 +3461,31 @@ export default function TruckServicePage() {
                 <Label className="text-xs">Next Service Due Date</Label>
                 <Input
                   type="date"
+                  min={todayInput()}
                   value={form.NEXT_SERVICE_DUE_DATE}
                   onChange={(e) => setFormKey("NEXT_SERVICE_DUE_DATE", e.target.value)}
                   disabled={completionReadOnly}
                   className="h-9 text-xs"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <Label className="text-xs">Replaced Parts Details</Label>
+                <Textarea
+                  value={form.SERVICE_REPLACED_PARTS || ""}
+                  onChange={(e) => setFormKey("SERVICE_REPLACED_PARTS", e.target.value)}
+                  disabled={completionReadOnly}
+                  className="min-h-[60px] text-xs"
+                  placeholder="Parts replaced"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <Label className="text-xs">Final Inspection Remarks</Label>
+                <Textarea
+                  value={form.FINAL_INSPECTION_REMARKS || ""}
+                  onChange={(e) => setFormKey("FINAL_INSPECTION_REMARKS", e.target.value)}
+                  disabled={completionReadOnly}
+                  className="min-h-[60px] text-xs"
+                  placeholder="Final inspection remarks"
                 />
               </div>
               <div className="sm:col-span-2">
@@ -2338,6 +3510,74 @@ export default function TruckServicePage() {
               </div>
             </div>
 
+            <div className="mt-4 rounded-lg border bg-muted/20 p-3">
+              <div className="mb-2">
+                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Product Serial Numbers
+                </p>
+                <p className="text-[11px] text-muted-foreground">
+                  Old / new serial numbers are recorded at service completion and posted to the
+                  truck&apos;s installed-product ledger.
+                </p>
+              </div>
+              {lines.length === 0 ? (
+                <p className="py-2 text-xs text-muted-foreground">
+                  No product / work lines on this job card.
+                </p>
+              ) : (
+                <div className="overflow-x-auto rounded-md border bg-background">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="border-b bg-muted/40">
+                        <th className="w-10 p-2 text-left text-[10px] font-semibold uppercase text-muted-foreground">#</th>
+                        <th className="p-2 text-left text-[10px] font-semibold uppercase text-muted-foreground">Product / Part</th>
+                        <th className="p-2 text-left text-[10px] font-semibold uppercase text-muted-foreground">Old Serial No</th>
+                        <th className="p-2 text-left text-[10px] font-semibold uppercase text-muted-foreground">New Serial No</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {lines.map((line, idx) => (
+                        <tr key={line.key} className="border-b last:border-0">
+                          <td className="p-2 text-xs">{idx + 1}</td>
+                          <td className="p-2 text-xs">{line.PRODUCT_NAME || "—"}</td>
+                          <td className="p-2">
+                            <Input
+                              value={line.OLD_SERIAL_NO}
+                              onChange={(e) => updateLineSerial(line.key, "OLD_SERIAL_NO", e.target.value)}
+                              disabled={!canComplete}
+                              maxLength={100}
+                              className="h-8 text-xs font-mono"
+                              placeholder="Old serial"
+                            />
+                          </td>
+                          <td className="p-2">
+                            <Input
+                              value={line.NEW_SERIAL_NO}
+                              onChange={(e) => updateLineSerial(line.key, "NEW_SERIAL_NO", e.target.value)}
+                              disabled={!canComplete}
+                              maxLength={100}
+                              className="h-8 text-xs font-mono"
+                              placeholder="New serial"
+                            />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            <div className="mt-4 rounded-lg border bg-muted/30 p-3 text-sm">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Grand Total
+              </p>
+              <p className="mt-1 text-lg font-semibold">{money(grandTotalOf(form))}</p>
+              <p className="mt-1 text-[11px] text-muted-foreground">
+                Total Labour Cost {money(numOrNull(form.SERVICE_COST))} + Total Spare Parts Cost {money(numOrNull(form.TOTAL_SPARE_PARTS_COST))} + Other Charges {money(numOrNull(form.OTHER_CHARGES))}
+              </p>
+            </div>
+
             {status === "CL" && (
               <p className="mt-3 text-[11px] text-muted-foreground">
                 Completed{form.SERVICE_DONE_DATE ? ` on ${fmtDT(form.SERVICE_DONE_DATE)}` : ""} — job card locked.
@@ -2350,6 +3590,23 @@ export default function TruckServicePage() {
             )}
           </section>
         )}
+
+        {/* 5. before / after service photos */}
+        <section className="rounded-xl border bg-card p-4 shadow-sm sm:p-6">
+          {form.jcNo ? (
+            <ServicePhotosPanel
+              jcNo={String(form.jcNo)}
+              photos={photos}
+              readOnly={viewOnly || status === "CL"}
+              canManage={canEditJobCard}
+              onChanged={refetchPhotos}
+            />
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              Save the job card as a draft to attach before / after service photos.
+            </p>
+          )}
+        </section>
       </div>
 
       {/* print-only document, so Ctrl+P / Print from the form is professional */}
@@ -2359,7 +3616,9 @@ export default function TruckServicePage() {
           lines={lines}
           trucks={trucks}
           serviceTypes={serviceTypes}
+          priorities={priorities}
           employees={employees}
+          jobCardStatuses={jobCardStatuses}
         />
       </div>
     </div>

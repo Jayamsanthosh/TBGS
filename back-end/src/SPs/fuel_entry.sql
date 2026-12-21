@@ -37,6 +37,7 @@ BEGIN
         DRIVER_NAME          VARCHAR(100)  NULL,
         DRIVER_PHONE         VARCHAR(50)   NULL,
         FUEL_LTR             DECIMAL(10,2) NOT NULL,
+        ODOMETER             DECIMAL(18,2) NULL,
         FUEL_TYPE_ID         INT           NULL,
         FUEL_STATION_ID      INT           NULL,
         COUNTRY_ID           INT           NULL,
@@ -80,6 +81,9 @@ IF COL_LENGTH('VMaster.TBL_FUEL_ENTRY', 'REGION_ID') IS NULL
 GO
 IF COL_LENGTH('VMaster.TBL_FUEL_ENTRY', 'DISTRICT_ID') IS NULL
     ALTER TABLE [VMaster].[TBL_FUEL_ENTRY] ADD DISTRICT_ID INT NULL;
+GO
+IF COL_LENGTH('VMaster.TBL_FUEL_ENTRY', 'ODOMETER') IS NULL
+    ALTER TABLE [VMaster].[TBL_FUEL_ENTRY] ADD ODOMETER DECIMAL(18,2) NULL;
 GO
 
 /* ---- Foreign keys to the master tables (guarded) ---- */
@@ -140,7 +144,10 @@ GO
 
 /* ============================== 2. SHOW ============================ */
 CREATE OR ALTER PROCEDURE [VMaster].[SHOW_FUEL_ENTRY]
-    @STATUS VARCHAR(10) = NULL   -- ALL / 1 (Active) / 0 (Inactive)
+    @STATUS VARCHAR(10) = NULL,  -- ALL / 1 (Active) / 0 (Inactive)
+    /* Employee scope: NULL = every entry, otherwise the entries the employee
+       filled or the entries of the trucks mapped to them. */
+    @EMP_ID INT         = NULL
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -164,6 +171,7 @@ BEGIN
         F.DISTRICT_ID,
         DS.DISTRICT_NAME,
         F.FUEL_LTR,
+        F.ODOMETER,
         F.STATUS,
         F.LINK_ID,
         F.CREATED_BY,
@@ -183,13 +191,24 @@ BEGIN
             OR (LTRIM(RTRIM(@STATUS)) = '1' AND F.STATUS = 1)
             OR (LTRIM(RTRIM(@STATUS)) = '0' AND F.STATUS = 0)
           )
+      AND (
+            @EMP_ID IS NULL
+            OR F.DRIVER_EMP_ID = @EMP_ID
+            OR EXISTS (
+                SELECT 1 FROM [VMaster].[TBL_DRIVER_TRUCK_MASTER_MAPPING] MM
+                WHERE MM.TRUCK_ID = F.TRUCK_ID
+                  AND MM.DRIVER_EMP_ID = @EMP_ID
+                  AND UPPER(ISNULL(MM.STATUS_MASTER, '')) = 'AC'
+            )
+          )
     ORDER BY F.FUEL_DATETIME DESC, F.FUEL_ENTRY_ID DESC;
 END
 GO
 
 /* ============================== 3. GET ============================= */
 CREATE OR ALTER PROCEDURE [VMaster].[GET_FUEL_ENTRY]
-    @FUEL_ENTRY_ID INT
+    @FUEL_ENTRY_ID INT,
+    @EMP_ID        INT = NULL
 AS
 BEGIN
     SET NOCOUNT ON;
@@ -213,6 +232,7 @@ BEGIN
         F.DISTRICT_ID,
         DS.DISTRICT_NAME,
         F.FUEL_LTR,
+        F.ODOMETER,
         F.STATUS,
         F.LINK_ID,
         F.CREATED_BY,
@@ -227,7 +247,17 @@ BEGIN
     LEFT JOIN [VMaster].[TBL_COUNTRY_MASTER] C ON C.COUNTRY_ID = F.COUNTRY_ID
     LEFT JOIN [VMaster].[TBL_REGION_MASTER] R ON R.REGION_ID = F.REGION_ID
     LEFT JOIN [VMaster].[TBL_DISTRICT_MASTER] DS ON DS.DISTRICT_ID = F.DISTRICT_ID
-    WHERE F.FUEL_ENTRY_ID = @FUEL_ENTRY_ID;
+    WHERE F.FUEL_ENTRY_ID = @FUEL_ENTRY_ID
+      AND (
+            @EMP_ID IS NULL
+            OR F.DRIVER_EMP_ID = @EMP_ID
+            OR EXISTS (
+                SELECT 1 FROM [VMaster].[TBL_DRIVER_TRUCK_MASTER_MAPPING] MM
+                WHERE MM.TRUCK_ID = F.TRUCK_ID
+                  AND MM.DRIVER_EMP_ID = @EMP_ID
+                  AND UPPER(ISNULL(MM.STATUS_MASTER, '')) = 'AC'
+            )
+          );
 END
 GO
 
@@ -240,6 +270,7 @@ CREATE OR ALTER PROCEDURE [VMaster].[SAVE_FUEL_ENTRY]
     @DRIVER_NAME   VARCHAR(100)  = NULL,
     @DRIVER_PHONE  VARCHAR(50)   = NULL,
     @FUEL_LTR      DECIMAL(10,2),
+    @ODOMETER      DECIMAL(18,2) = NULL,
     @FUEL_TYPE_ID    INT         = NULL,
     @FUEL_STATION_ID INT         = NULL,
     @COUNTRY_ID      INT         = NULL,
@@ -350,19 +381,25 @@ BEGIN
         RETURN;
     END
 
+    IF @ODOMETER IS NULL OR @ODOMETER < 0
+    BEGIN
+        SELECT 'Error' AS STATUS, 'Odometer reading must be 0 or greater.' AS MESSAGE, '' AS DATA;
+        RETURN;
+    END
+
     IF @FUEL_DATETIME IS NULL
         SET @FUEL_DATETIME = GETDATE();
 
     INSERT INTO [VMaster].[TBL_FUEL_ENTRY]
     (
-        FUEL_DATETIME, TRUCK_ID, DRIVER_EMP_ID, DRIVER_NAME, DRIVER_PHONE, FUEL_LTR,
+        FUEL_DATETIME, TRUCK_ID, DRIVER_EMP_ID, DRIVER_NAME, DRIVER_PHONE, FUEL_LTR, ODOMETER,
         FUEL_TYPE_ID, FUEL_STATION_ID, COUNTRY_ID, REGION_ID, DISTRICT_ID,
         STATUS, LINK_ID, CREATED_BY, CREATED_DATE, CREATED_MAC_ADDRESS,
         MODIFIED_BY, MODIFIED_DATE, MODIFIED_MAC_ADDRESS
     )
     VALUES
     (
-        @FUEL_DATETIME, @TRUCK_ID, @DRIVER_EMP_ID, @DRIVER_NAME, @DRIVER_PHONE, @FUEL_LTR,
+        @FUEL_DATETIME, @TRUCK_ID, @DRIVER_EMP_ID, @DRIVER_NAME, @DRIVER_PHONE, @FUEL_LTR, @ODOMETER,
         @FUEL_TYPE_ID, @FUEL_STATION_ID, @COUNTRY_ID, @REGION_ID, @DISTRICT_ID,
         1, @LINK_ID, @USER, GETDATE(), @MAC_ADDRESS,
         @USER, GETDATE(), @MAC_ADDRESS
@@ -383,6 +420,7 @@ CREATE OR ALTER PROCEDURE [VMaster].[UPDATE_FUEL_ENTRY]
     @DRIVER_NAME   VARCHAR(100)  = NULL,
     @DRIVER_PHONE  VARCHAR(50)   = NULL,
     @FUEL_LTR      DECIMAL(10,2),
+    @ODOMETER      DECIMAL(18,2) = NULL,
     @FUEL_TYPE_ID    INT         = NULL,
     @FUEL_STATION_ID INT         = NULL,
     @COUNTRY_ID      INT         = NULL,
@@ -508,6 +546,12 @@ BEGIN
         RETURN;
     END
 
+    IF @ODOMETER IS NULL OR @ODOMETER < 0
+    BEGIN
+        SELECT 'Error' AS STATUS, 'Odometer reading must be 0 or greater.' AS MESSAGE, '' AS DATA;
+        RETURN;
+    END
+
     UPDATE [VMaster].[TBL_FUEL_ENTRY]
     SET FUEL_DATETIME        = ISNULL(@FUEL_DATETIME, FUEL_DATETIME),
         TRUCK_ID             = @TRUCK_ID,
@@ -515,6 +559,7 @@ BEGIN
         DRIVER_NAME          = @DRIVER_NAME,
         DRIVER_PHONE         = @DRIVER_PHONE,
         FUEL_LTR             = @FUEL_LTR,
+        ODOMETER             = @ODOMETER,
         FUEL_TYPE_ID         = @FUEL_TYPE_ID,
         FUEL_STATION_ID      = @FUEL_STATION_ID,
         COUNTRY_ID           = @COUNTRY_ID,

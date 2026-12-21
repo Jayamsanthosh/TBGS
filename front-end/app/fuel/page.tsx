@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { useAppDispatch, useAppSelector } from "@/lib/store";
+import { useFleetManage } from "@/hooks/useFleetManage";
 import {
   fetchFuelEntries,
   addFuelEntry,
@@ -32,12 +33,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
-  Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Select } from "@/components/ui/searchable-select";
 import { Badge } from "@/components/ui/badge";
 import {
   AlertDialog,
@@ -105,6 +106,7 @@ interface FuelForm {
   REGION_ID: string;
   DISTRICT_ID: string;
   FUEL_LTR: string;
+  ODOMETER: string;
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -175,6 +177,18 @@ const fmtLtr = (val: any): string => {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
+};
+
+const fmtOdo = (val: any): string => {
+  if (val === null || val === undefined || val === "") return "—";
+  const n = Number(val);
+  if (!Number.isFinite(n)) return "—";
+  return n.toLocaleString("en-GB", { maximumFractionDigits: 2 });
+};
+
+const fmtOdoKm = (val: any): string => {
+  const text = fmtOdo(val);
+  return text === "—" ? text : `${text} Km`;
 };
 
 /* Print only the fuel voucher, on a single A4 page. */
@@ -285,6 +299,14 @@ function FuelVoucher({ item }: { item: FuelEntry }) {
         </h2>
         <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2 lg:grid-cols-4">
           <ViewField label="Vehicle No" value={item.TRUCK_NO} />
+          <ViewField
+            label="Odometer"
+            value={
+              item.ODOMETER !== null && item.ODOMETER !== undefined
+                ? fmtOdoKm(item.ODOMETER)
+                : ""
+            }
+          />
           <ViewField label="Fuel Type" value={item.FUEL_TYPE_NAME} />
           <ViewField
             label="Fuel Quantity"
@@ -353,6 +375,7 @@ const emptyForm = (): FuelForm => ({
   REGION_ID: "",
   DISTRICT_ID: "",
   FUEL_LTR: "",
+  ODOMETER: "",
 });
 
 export default function FuelPage() {
@@ -360,6 +383,9 @@ export default function FuelPage() {
   const { items, loading, saving, error } = useAppSelector((state) => state.fuelEntry);
   const { toast } = useToast();
   const linkId = useLinkPagesId();
+  /* Fuel refills are recorded by the transport office only; other roles get a
+     read-only, name-scoped history from the API. */
+  const canManage = useFleetManage();
 
   const [trucks, setTrucks] = useState<TruckOption[]>([]);
   const [trucksLoading, setTrucksLoading] = useState(true);
@@ -543,6 +569,7 @@ export default function FuelPage() {
     }));
 
   const openAdd = () => {
+    if (!canManage) return;
     setEditingId(null);
     setForm(emptyForm());
     setMode("form");
@@ -555,6 +582,7 @@ export default function FuelPage() {
   };
 
   const startEdit = (item: FuelEntry) => {
+    if (!canManage) return;
     setEditingId(Number(item.FUEL_ENTRY_ID ?? item.id));
     setForm({
       FUEL_DATETIME: toDateTimeInput(item.FUEL_DATETIME),
@@ -570,6 +598,8 @@ export default function FuelPage() {
       DISTRICT_ID: item.DISTRICT_ID ? String(item.DISTRICT_ID) : "",
       FUEL_LTR:
         item.FUEL_LTR !== null && item.FUEL_LTR !== undefined ? String(item.FUEL_LTR) : "",
+      ODOMETER:
+        item.ODOMETER !== null && item.ODOMETER !== undefined ? String(item.ODOMETER) : "",
     });
     setMode("form");
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -582,6 +612,7 @@ export default function FuelPage() {
   };
 
   const handleSave = async () => {
+    if (!canManage) return;
     if (!form.FUEL_DATETIME) {
       toast({
         title: "Fuel Date & Time is required",
@@ -655,6 +686,16 @@ export default function FuelPage() {
       return;
     }
 
+    const odometer = Number(form.ODOMETER);
+    if (!form.ODOMETER.trim() || !Number.isFinite(odometer) || odometer < 0) {
+      toast({
+        title: "Enter a valid odometer reading",
+        variant: "destructive",
+        duration: DEFAULT_TOAST_DURATION,
+      });
+      return;
+    }
+
     const payload: FuelEntryPayload = {
       FUEL_DATETIME: form.FUEL_DATETIME,
       TRUCK_ID: Number(form.TRUCK_ID),
@@ -667,6 +708,7 @@ export default function FuelPage() {
       REGION_ID: Number(form.REGION_ID),
       DISTRICT_ID: Number(form.DISTRICT_ID),
       FUEL_LTR: litres,
+      ODOMETER: odometer,
       LINK_ID: linkId || null,
       USER: "Admin",
       MAC_ADDRESS: "WEB",
@@ -696,7 +738,7 @@ export default function FuelPage() {
   };
 
   const handleDelete = async () => {
-    if (!deleteId) return;
+    if (!canManage || !deleteId) return;
     try {
       const result = await dispatch(deleteFuelEntry(deleteId)).unwrap();
       setDeleteId(null);
@@ -846,6 +888,26 @@ export default function FuelPage() {
                   ))}
                 </SelectContent>
               </Select>
+            </div>
+
+            <div className="xl:col-span-2">
+              <Label className="text-xs">
+                Odometer <span className="text-destructive">*</span>
+              </Label>
+              <div className="relative">
+                <Input
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={form.ODOMETER}
+                  onChange={(e) => setForm((prev) => ({ ...prev, ODOMETER: e.target.value }))}
+                  placeholder="0"
+                  className="h-9 text-xs pr-10"
+                />
+                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Km
+                </span>
+              </div>
             </div>
 
             <div className="xl:col-span-2">
@@ -1081,12 +1143,14 @@ export default function FuelPage() {
             </p>
           </div>
         </div>
-        <Button
-          onClick={openAdd}
-          className="bg-primary text-primary-foreground hover:bg-primary/90"
-        >
-          <Plus className="w-4 h-4 mr-2" /> Refill Fuel
-        </Button>
+        {canManage && (
+          <Button
+            onClick={openAdd}
+            className="bg-primary text-primary-foreground hover:bg-primary/90"
+          >
+            <Plus className="w-4 h-4 mr-2" /> Refill Fuel
+          </Button>
+        )}
       </div>
 
       <div className="bg-card rounded-xl border p-4 sm:p-6 shadow-sm overflow-hidden w-full">
@@ -1141,7 +1205,7 @@ export default function FuelPage() {
               {[...Array(5)].map((_, index) => (
                 <div key={index} className="flex items-center space-x-4 py-4 border-b">
                   <Skeleton className="h-4 w-4" />
-                  {[...Array(9)].map((_, cell) => (
+                  {[...Array(10)].map((_, cell) => (
                     <Skeleton key={cell} className="h-4 flex-1" />
                   ))}
                 </div>
@@ -1178,6 +1242,9 @@ export default function FuelPage() {
                   <th className="text-right p-3 font-semibold text-muted-foreground uppercase text-xs">
                     Fuel (Ltr)
                   </th>
+                  <th className="text-right p-3 font-semibold text-muted-foreground uppercase text-xs">
+                    Odometer
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -1195,22 +1262,26 @@ export default function FuelPage() {
                         >
                           <Eye className="w-4 h-4 text-muted-foreground" />
                         </button>
-                        <button
-                          onClick={() => startEdit(item)}
-                          className="p-1.5 rounded hover:bg-muted transition-colors"
-                          title="Edit fuel entry"
-                        >
-                          <Pencil className="w-4 h-4 text-muted-foreground" />
-                        </button>
-                        <button
-                          onClick={() =>
-                            setDeleteId(Number(item.FUEL_ENTRY_ID ?? item.id))
-                          }
-                          className="p-1.5 rounded hover:bg-destructive/10 transition-colors"
-                          title="Delete fuel entry"
-                        >
-                          <Trash2 className="w-4 h-4 text-destructive" />
-                        </button>
+                        {canManage && (
+                          <button
+                            onClick={() => startEdit(item)}
+                            className="p-1.5 rounded hover:bg-muted transition-colors"
+                            title="Edit fuel entry"
+                          >
+                            <Pencil className="w-4 h-4 text-muted-foreground" />
+                          </button>
+                        )}
+                        {canManage && (
+                          <button
+                            onClick={() =>
+                              setDeleteId(Number(item.FUEL_ENTRY_ID ?? item.id))
+                            }
+                            className="p-1.5 rounded hover:bg-destructive/10 transition-colors"
+                            title="Delete fuel entry"
+                          >
+                            <Trash2 className="w-4 h-4 text-destructive" />
+                          </button>
+                        )}
                       </div>
                     </td>
                     <td className="p-3 text-xs whitespace-nowrap">{fmtDT(item.FUEL_DATETIME)}</td>
@@ -1232,11 +1303,14 @@ export default function FuelPage() {
                     <td className="p-3 text-right font-semibold tabular-nums">
                       {fmtLtr(item.FUEL_LTR)}
                     </td>
+                    <td className="p-3 text-right tabular-nums">
+                      {fmtOdoKm(item.ODOMETER)}
+                    </td>
                   </tr>
                 ))}
                 {paginated.length === 0 && (
                   <tr>
-                    <td colSpan={9} className="p-8 text-center text-muted-foreground">
+                    <td colSpan={10} className="p-8 text-center text-muted-foreground">
                       <div className="flex flex-col items-center gap-2">
                         <FuelIcon className="w-8 h-8 text-muted-foreground/40" />
                         <p>No fuel entries found</p>

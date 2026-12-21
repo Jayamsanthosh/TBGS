@@ -1,0 +1,407 @@
+/* =====================================================================
+   truck_service_submit_meta.sql
+   Truck Service Job Card - submit metadata + full header reload
+   ---------------------------------------------------------------------
+   1. Adds SUBMITTED_BY / SUBMITTED_DATE to TBL_TRUCK_SERVICE_JOB_CARD_HDR
+      and stamps them when Submit for Approval is clicked.
+   2. SHOW / GET header procedures also return TRUCK_TYPE_NAME and the
+      submitted-by/on fields so the printable document shows everything.
+   3. SAVE detail keeps CHANGED_DATE optional (NULL when not supplied at
+      first job card creation).
+   Safe to re-run.
+   ===================================================================== */
+USE [TBGS];
+GO
+SET ANSI_NULLS ON;
+GO
+SET QUOTED_IDENTIFIER ON;
+GO
+
+IF COL_LENGTH('VMaster.TBL_TRUCK_SERVICE_JOB_CARD_HDR', 'SUBMITTED_BY') IS NULL
+    ALTER TABLE [VMaster].[TBL_TRUCK_SERVICE_JOB_CARD_HDR] ADD SUBMITTED_BY VARCHAR(50) NULL;
+GO
+IF COL_LENGTH('VMaster.TBL_TRUCK_SERVICE_JOB_CARD_HDR', 'SUBMITTED_DATE') IS NULL
+    ALTER TABLE [VMaster].[TBL_TRUCK_SERVICE_JOB_CARD_HDR] ADD SUBMITTED_DATE DATETIME NULL;
+GO
+
+/* ======================== 15.15 SUBMIT JOB CARD ==================== */
+CREATE OR ALTER PROCEDURE [VMaster].[SUBMIT_TRUCK_SERVICE_JOB_CARD]
+    @JC_NO       VARCHAR(50),
+    @USER        VARCHAR(50) = 'Admin',
+    @MAC_ADDRESS VARCHAR(50) = 'WEB'
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM [VMaster].[TBL_TRUCK_SERVICE_JOB_CARD_HDR] WHERE JC_NO = @JC_NO)
+    BEGIN
+        SELECT 'Error' AS STATUS, 'Job card not found.' AS MESSAGE, '' AS DATA;
+        RETURN;
+    END
+
+    IF EXISTS (SELECT 1 FROM [VMaster].[TBL_TRUCK_SERVICE_JOB_CARD_HDR]
+               WHERE JC_NO = @JC_NO AND STATUS_ENTRY NOT IN ('DR', 'RJ'))
+    BEGIN
+        SELECT 'Error' AS STATUS, 'Only a draft or rejected job card can be submitted for approval.' AS MESSAGE, '' AS DATA;
+        RETURN;
+    END
+
+    IF EXISTS (SELECT 1 FROM [VMaster].[TBL_TRUCK_SERVICE_JOB_CARD_HDR]
+               WHERE JC_NO = @JC_NO AND (PROBLEM IS NULL OR LTRIM(RTRIM(PROBLEM)) = ''))
+    BEGIN
+        SELECT 'Error' AS STATUS, 'Problem / complaint is required before submitting.' AS MESSAGE, '' AS DATA;
+        RETURN;
+    END
+
+    UPDATE [VMaster].[TBL_TRUCK_SERVICE_JOB_CARD_HDR]
+    SET STATUS_ENTRY = 'PA',
+        SUBMITTED_BY = @USER,
+        SUBMITTED_DATE = GETDATE(),
+        SECTION_HEAD_RESPONSE_PERSON_EMP_ID = NULL,
+        SECTION_HEAD_RESPONSE_DATE = NULL,
+        SECTION_HEAD_RESPONSE_STATUS = 'Pending',
+        SECTION_HEAD_RESPONSE_REMARKS = NULL,
+        FINAL_RESPONSE_PERSON = NULL,
+        FINAL_RESPONSE_DATE = NULL,
+        FINAL_RESPONSE_STATUS = 'Pending',
+        FINAL_RESPONSE_REMARKS = NULL,
+        MODIFIED_BY = @USER,
+        MODIFIED_DATE = GETDATE(),
+        MODIFIED_MAC_ADDRESS = @MAC_ADDRESS
+    WHERE JC_NO = @JC_NO;
+
+    SELECT '' AS STATUS, 'Job card submitted for approval.' AS MESSAGE, @JC_NO AS DATA;
+END
+GO
+
+
+/* ===================== 1. TRUCK SERVICE (SHOW) ====================== */
+CREATE OR ALTER PROCEDURE [VMaster].[SHOW_TRUCK_SERVICE_JOB_CARDS]
+    @STATUS    VARCHAR(20)  = NULL,
+    @TRUCK_ID  INT          = NULL,
+    @FROM_DATE DATETIME     = NULL,
+    @TO_DATE   DATETIME     = NULL,
+    @SEARCH    VARCHAR(200) = NULL,
+    /* Employee scope: NULL = every job card, otherwise the cards raised by /
+       for that employee or for a truck mapped to them. */
+    @EMP_ID    INT          = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT
+        H.SNO,
+        H.JC_NO,
+        H.JC_DATE,
+        H.REPORTED_TIME,
+        H.TRUCK_ID,
+        T.TRUCK_NO,
+        TT.TRUCK_TYPE_NAME,
+        H.DRIVER_EMP_ID,
+        COALESCE(D.DRIVER_FULL_NAME, H.DRIVER_NAME, T.DRIVER_NAME) AS DRIVER_FULL_NAME,
+        H.DRIVER_NAME,
+        H.DRIVER_PHONE,
+        H.ODOMETER,
+        H.SERVICE_TYPE_ID,
+        ST.SERVICE_TYPE_NAME,
+        H.PROBLEM,
+        H.REMARKS,
+        H.STATUS_ENTRY,
+        H.JOB_CARD_STATUS,
+        H.SECTION_HEAD_RESPONSE_PERSON_EMP_ID,
+        H.SECTION_HEAD_RESPONSE_DATE,
+        H.SECTION_HEAD_RESPONSE_STATUS,
+        H.SECTION_HEAD_RESPONSE_REMARKS,
+        H.FINAL_RESPONSE_PERSON,
+        H.FINAL_RESPONSE_DATE,
+        H.FINAL_RESPONSE_STATUS,
+        H.FINAL_RESPONSE_REMARKS,
+        H.SUBMITTED_BY,
+        H.SUBMITTED_DATE,
+        H.SERVICE_DONE_DATE,
+        H.SERVICE_DONE_ODOMETER,
+        H.WORK_DONE,
+        H.SERVICED_BY_EMP_ID,
+        LTRIM(RTRIM(
+            ISNULL(SE.INT_TITLES + ' ', '') +
+            ISNULL(SE.FIRST_NAME + ' ', '') +
+            ISNULL(SE.MIDDLE_NAME + ' ', '') +
+            ISNULL(SE.LAST_NAME, '')
+        )) AS SERVICED_BY_NAME,
+        H.SERVICE_COST,
+        H.NEXT_SERVICE_DUE_KM,
+        H.NEXT_SERVICE_DUE_DATE,
+        H.SERVICE_REMARKS,
+        H.SERVICE_PRIORITY_ID,
+        H.EXPECTED_COMPLETION_DATE,
+        H.CURRENT_FUEL_LEVEL,
+        H.INSPECTION_ENGINE_CONDITION,
+        H.INSPECTION_BRAKE_CONDITION,
+        H.INSPECTION_TYRE_CONDITION,
+        H.INSPECTION_BATTERY_CONDITION,
+        H.INSPECTION_CLUTCH_CONDITION,
+        H.INSPECTION_GEARBOX_CONDITION,
+        H.INSPECTION_SUSPENSION_CONDITION,
+        H.INSPECTION_LIGHTS_CONDITION,
+        H.INSPECTION_OIL_LEVEL,
+        H.INSPECTION_COOLANT_LEVEL,
+        H.INSPECTION_REMARKS,
+        H.INSPECTION_CONDITION,
+        H.WORK_CATEGORY,
+        H.WORK_DESCRIPTION,
+        H.WORK_MECHANIC,
+        H.LABOUR_HOURS,
+        H.WORK_REMARKS,
+        H.SERVICE_REPLACED_PARTS,
+        H.TOTAL_SPARE_PARTS_COST,
+        H.OTHER_CHARGES,
+        H.FINAL_INSPECTION_REMARKS,
+        H.CREATED_BY,
+        H.CREATED_DATE,
+        H.MODIFIED_BY,
+        H.MODIFIED_DATE,
+        (SELECT COUNT(1) FROM [VMaster].[TBL_TRUCK_SERVICE_JOB_CARD_DTL] D1
+          WHERE D1.JC_NO = H.JC_NO) AS PRODUCT_LINE_COUNT
+    FROM [VMaster].[TBL_TRUCK_SERVICE_JOB_CARD_HDR] H
+    LEFT JOIN [VMaster].[TBL_TRUCK_MASTER_hdr] T
+        ON T.TRUCK_ID = H.TRUCK_ID
+    LEFT JOIN [VMaster].[TBL_DRIVER_MASTER_HDR] D
+        ON D.DRIVER_EMP_ID = H.DRIVER_EMP_ID
+    LEFT JOIN [VMaster].[TBL_TRUCK_SERVICE_TYPE_MASTER] ST
+        ON ST.SERVICE_TYPE_ID = H.SERVICE_TYPE_ID
+    LEFT JOIN [VMaster].[TBL_TRUCK_TYPE_MASTER] TT
+        ON TT.TRUCK_TYPE_ID = T.TRUCK_TYPE_ID
+    LEFT JOIN [VPayEntries].[NEW_EMPLOYEE_DATABASE] SE
+        ON SE.EMP_ID = H.SERVICED_BY_EMP_ID
+    WHERE (@STATUS IS NULL OR @STATUS = '' OR @STATUS = 'ALL' OR H.STATUS_ENTRY = @STATUS)
+      AND (@TRUCK_ID IS NULL OR H.TRUCK_ID = @TRUCK_ID)
+      AND (@FROM_DATE IS NULL OR H.JC_DATE >= @FROM_DATE)
+      AND (@TO_DATE IS NULL OR H.JC_DATE < DATEADD(DAY, 1, @TO_DATE))
+      AND (@SEARCH IS NULL OR @SEARCH = ''
+           OR H.JC_NO LIKE '%' + @SEARCH + '%'
+           OR T.TRUCK_NO LIKE '%' + @SEARCH + '%'
+           OR COALESCE(D.DRIVER_FULL_NAME, H.DRIVER_NAME) LIKE '%' + @SEARCH + '%'
+           OR H.PROBLEM LIKE '%' + @SEARCH + '%')
+      AND (
+            @EMP_ID IS NULL
+            OR H.DRIVER_EMP_ID = @EMP_ID
+            OR H.SERVICED_BY_EMP_ID = @EMP_ID
+            OR EXISTS (
+                SELECT 1 FROM [VMaster].[TBL_DRIVER_TRUCK_MASTER_MAPPING] MM
+                WHERE MM.TRUCK_ID = H.TRUCK_ID
+                  AND MM.DRIVER_EMP_ID = @EMP_ID
+                  AND UPPER(ISNULL(MM.STATUS_MASTER, '')) = 'AC'
+            )
+          )
+    ORDER BY H.JC_DATE DESC, H.SNO DESC;
+END
+GO
+
+
+/* ====================== 2. TRUCK SERVICE (GET) ====================== */
+CREATE OR ALTER PROCEDURE [VMaster].[GET_TRUCK_SERVICE_JOB_CARD_HDR]
+    @JC_NO  VARCHAR(50),
+    @EMP_ID INT = NULL
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    SELECT
+        H.SNO,
+        H.JC_NO,
+        H.JC_DATE,
+        H.REPORTED_TIME,
+        H.TRUCK_ID,
+        T.TRUCK_NO,
+        TT.TRUCK_TYPE_NAME,
+        H.DRIVER_EMP_ID,
+        COALESCE(D.DRIVER_FULL_NAME, H.DRIVER_NAME, T.DRIVER_NAME) AS DRIVER_FULL_NAME,
+        H.DRIVER_NAME,
+        H.DRIVER_PHONE,
+        H.ODOMETER,
+        H.SERVICE_TYPE_ID,
+        ST.SERVICE_TYPE_NAME,
+        H.PROBLEM,
+        H.REMARKS,
+        H.STATUS_ENTRY,
+        H.JOB_CARD_STATUS,
+        H.SECTION_HEAD_RESPONSE_PERSON_EMP_ID,
+        H.SECTION_HEAD_RESPONSE_DATE,
+        H.SECTION_HEAD_RESPONSE_STATUS,
+        H.SECTION_HEAD_RESPONSE_REMARKS,
+        H.FINAL_RESPONSE_PERSON,
+        H.FINAL_RESPONSE_DATE,
+        H.FINAL_RESPONSE_STATUS,
+        H.FINAL_RESPONSE_REMARKS,
+        H.SUBMITTED_BY,
+        H.SUBMITTED_DATE,
+        H.SERVICE_DONE_DATE,
+        H.SERVICE_DONE_ODOMETER,
+        H.WORK_DONE,
+        H.SERVICED_BY_EMP_ID,
+        LTRIM(RTRIM(
+            ISNULL(SE.INT_TITLES + ' ', '') +
+            ISNULL(SE.FIRST_NAME + ' ', '') +
+            ISNULL(SE.MIDDLE_NAME + ' ', '') +
+            ISNULL(SE.LAST_NAME, '')
+        )) AS SERVICED_BY_NAME,
+        H.SERVICE_COST,
+        H.NEXT_SERVICE_DUE_KM,
+        H.NEXT_SERVICE_DUE_DATE,
+        H.SERVICE_REMARKS,
+        H.SERVICE_PRIORITY_ID,
+        H.EXPECTED_COMPLETION_DATE,
+        H.CURRENT_FUEL_LEVEL,
+        H.INSPECTION_ENGINE_CONDITION,
+        H.INSPECTION_BRAKE_CONDITION,
+        H.INSPECTION_TYRE_CONDITION,
+        H.INSPECTION_BATTERY_CONDITION,
+        H.INSPECTION_CLUTCH_CONDITION,
+        H.INSPECTION_GEARBOX_CONDITION,
+        H.INSPECTION_SUSPENSION_CONDITION,
+        H.INSPECTION_LIGHTS_CONDITION,
+        H.INSPECTION_OIL_LEVEL,
+        H.INSPECTION_COOLANT_LEVEL,
+        H.INSPECTION_REMARKS,
+        H.INSPECTION_CONDITION,
+        H.WORK_CATEGORY,
+        H.WORK_DESCRIPTION,
+        H.WORK_MECHANIC,
+        H.LABOUR_HOURS,
+        H.WORK_REMARKS,
+        H.SERVICE_REPLACED_PARTS,
+        H.TOTAL_SPARE_PARTS_COST,
+        H.OTHER_CHARGES,
+        H.FINAL_INSPECTION_REMARKS,
+        H.LINK_ID,
+        H.CREATED_BY,
+        H.CREATED_DATE,
+        H.MODIFIED_BY,
+        H.MODIFIED_DATE
+    FROM [VMaster].[TBL_TRUCK_SERVICE_JOB_CARD_HDR] H
+    LEFT JOIN [VMaster].[TBL_TRUCK_MASTER_hdr] T
+        ON T.TRUCK_ID = H.TRUCK_ID
+    LEFT JOIN [VMaster].[TBL_DRIVER_MASTER_HDR] D
+        ON D.DRIVER_EMP_ID = H.DRIVER_EMP_ID
+    LEFT JOIN [VMaster].[TBL_TRUCK_SERVICE_TYPE_MASTER] ST
+        ON ST.SERVICE_TYPE_ID = H.SERVICE_TYPE_ID
+    LEFT JOIN [VMaster].[TBL_TRUCK_TYPE_MASTER] TT
+        ON TT.TRUCK_TYPE_ID = T.TRUCK_TYPE_ID
+    LEFT JOIN [VPayEntries].[NEW_EMPLOYEE_DATABASE] SE
+        ON SE.EMP_ID = H.SERVICED_BY_EMP_ID
+    WHERE H.JC_NO = @JC_NO
+      AND (
+            @EMP_ID IS NULL
+            OR H.DRIVER_EMP_ID = @EMP_ID
+            OR H.SERVICED_BY_EMP_ID = @EMP_ID
+            OR EXISTS (
+                SELECT 1 FROM [VMaster].[TBL_DRIVER_TRUCK_MASTER_MAPPING] MM
+                WHERE MM.TRUCK_ID = H.TRUCK_ID
+                  AND MM.DRIVER_EMP_ID = @EMP_ID
+                  AND UPPER(ISNULL(MM.STATUS_MASTER, '')) = 'AC'
+            )
+          );
+END
+GO
+
+
+/* ======================== 15.12 SAVE DETAIL ======================== */
+CREATE OR ALTER PROCEDURE [VMaster].[SAVE_TRUCK_SERVICE_JOB_CARD_DTL]
+(
+    @JC_NO              VARCHAR(50),
+    @LINE_NO            INT           = NULL,
+    @PRODUCT_ID         INT           = NULL,
+    @PRODUCT_NAME       VARCHAR(200)  = NULL,
+    @PRODUCT_AMOUNT     DECIMAL(18,2) = NULL,
+    @OLD_SERIAL_NO      VARCHAR(100)  = NULL,
+    @NEW_SERIAL_NO      VARCHAR(100)  = NULL,
+    @CHANGED_BY_EMP_ID  INT           = NULL,
+    @CHANGED_BY_NAME    VARCHAR(150)  = NULL,
+    @CHANGED_DATE       DATETIME      = NULL,
+    @REASON             VARCHAR(500)  = NULL,
+    @REMARKS            VARCHAR(500)  = NULL,
+    @WORK_DESCRIPTION   VARCHAR(500)  = NULL,
+    @PRODUCT_CODE       VARCHAR(100)  = NULL,
+    @REQUIRED_QUANTITY  INT           = NULL,
+    @AVAILABLE_STOCK    DECIMAL(18,2) = NULL,
+    @UNIT               VARCHAR(50)   = NULL,
+    @ESTIMATED_PRICE    DECIMAL(18,2) = NULL,
+    @TOTAL_AMOUNT       DECIMAL(18,2) = NULL,
+    @USER               VARCHAR(50)   = 'Admin',
+    @MAC_ADDRESS        VARCHAR(50)   = 'WEB',
+    @LINK_ID            INT           = NULL
+)
+AS
+BEGIN
+    SET NOCOUNT ON;
+
+    IF NOT EXISTS (SELECT 1 FROM [VMaster].[TBL_TRUCK_SERVICE_JOB_CARD_HDR]
+                   WHERE JC_NO = @JC_NO AND STATUS_ENTRY IN ('DR', 'RJ'))
+    BEGIN
+        SELECT 'Error' AS STATUS, 'Product changes can be edited only on a draft or rejected job card.' AS MESSAGE, '' AS DATA;
+        RETURN;
+    END
+
+    IF NULLIF(LTRIM(RTRIM(ISNULL(@PRODUCT_NAME, ''))), '') IS NULL
+       AND (@PRODUCT_ID IS NULL OR @PRODUCT_ID <= 0)
+    BEGIN
+        SELECT 'Error' AS STATUS, 'Product is required.' AS MESSAGE, '' AS DATA;
+        RETURN;
+    END
+
+    IF @PRODUCT_AMOUNT IS NOT NULL AND @PRODUCT_AMOUNT < 0
+    BEGIN
+        SELECT 'Error' AS STATUS, 'Product amount cannot be negative.' AS MESSAGE, '' AS DATA;
+        RETURN;
+    END
+
+    /* Serial numbers are optional for general work lines. */
+
+    IF NULLIF(LTRIM(RTRIM(ISNULL(@NEW_SERIAL_NO, ''))), '') IS NOT NULL
+       AND EXISTS (
+           SELECT 1 FROM [VMaster].[TBL_TRUCK_SERVICE_JOB_CARD_DTL]
+           WHERE JC_NO = @JC_NO
+             AND UPPER(LTRIM(RTRIM(NEW_SERIAL_NO))) = UPPER(LTRIM(RTRIM(@NEW_SERIAL_NO)))
+       )
+    BEGIN
+        SELECT 'Error' AS STATUS, 'The same new serial number is already used in this job card.' AS MESSAGE, '' AS DATA;
+        RETURN;
+    END
+
+    IF @LINE_NO IS NULL OR @LINE_NO <= 0
+    BEGIN
+        SELECT @LINE_NO = ISNULL(MAX(LINE_NO), 0) + 1
+        FROM [VMaster].[TBL_TRUCK_SERVICE_JOB_CARD_DTL]
+        WHERE JC_NO = @JC_NO;
+    END
+
+    INSERT INTO [VMaster].[TBL_TRUCK_SERVICE_JOB_CARD_DTL]
+    (
+        JC_NO, LINE_NO, PRODUCT_ID, PRODUCT_NAME, PRODUCT_AMOUNT,
+        OLD_SERIAL_NO, NEW_SERIAL_NO,
+        CHANGED_BY_EMP_ID, CHANGED_BY_NAME, CHANGED_DATE, REASON, REMARKS,
+        WORK_DESCRIPTION, PRODUCT_CODE, REQUIRED_QUANTITY, AVAILABLE_STOCK, UNIT,
+        ESTIMATED_PRICE, TOTAL_AMOUNT, LINK_ID,
+        CREATED_BY, CREATED_DATE, CREATED_MAC_ADDRESS,
+        MODIFIED_BY, MODIFIED_DATE, MODIFIED_MAC_ADDRESS
+    )
+    VALUES
+    (
+        @JC_NO, @LINE_NO,
+        CASE WHEN @PRODUCT_ID IS NULL OR @PRODUCT_ID <= 0 THEN NULL ELSE @PRODUCT_ID END,
+        NULLIF(LTRIM(RTRIM(@PRODUCT_NAME)), ''), @PRODUCT_AMOUNT,
+        NULLIF(LTRIM(RTRIM(@OLD_SERIAL_NO)), ''),
+        NULLIF(LTRIM(RTRIM(@NEW_SERIAL_NO)), ''),
+        @CHANGED_BY_EMP_ID, NULLIF(LTRIM(RTRIM(@CHANGED_BY_NAME)), ''),
+        @CHANGED_DATE, @REASON, @REMARKS,
+        NULLIF(LTRIM(RTRIM(@WORK_DESCRIPTION)), ''), NULLIF(LTRIM(RTRIM(@PRODUCT_CODE)), ''),
+        @REQUIRED_QUANTITY, @AVAILABLE_STOCK, NULLIF(LTRIM(RTRIM(@UNIT)), ''),
+        @ESTIMATED_PRICE, @TOTAL_AMOUNT, @LINK_ID,
+        @USER, GETDATE(), @MAC_ADDRESS,
+        @USER, GETDATE(), @MAC_ADDRESS
+    );
+
+    SELECT '' AS STATUS, 'Product change saved successfully.' AS MESSAGE, CAST(SCOPE_IDENTITY() AS VARCHAR(20)) AS DATA;
+END
+GO
+

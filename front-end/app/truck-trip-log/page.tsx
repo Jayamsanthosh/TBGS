@@ -16,8 +16,12 @@ import {
   Gauge,
   Lock,
   Printer,
+  Package,
+  MapPin,
+  ArrowRight,
 } from "lucide-react";
 import { useAppDispatch, useAppSelector } from "@/lib/store";
+import { useFleetManage } from "@/hooks/useFleetManage";
 import {
   fetchTruckTrips,
   fetchTruckTripHdr,
@@ -43,12 +47,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
-  Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Select } from "@/components/ui/searchable-select";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -167,6 +171,16 @@ const fmtDate = (val: any): string => {
   });
 };
 
+const fmtNum = (val: any, digits = 2): string => {
+  if (val === null || val === undefined || val === "") return "—";
+  const n = Number(val);
+  if (!Number.isFinite(n)) return "—";
+  return n.toLocaleString("en-GB", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
+};
+
 const numOrNull = (val: any): number | null => {
   if (val === null || val === undefined || String(val).trim() === "") return null;
   const n = Number(val);
@@ -175,9 +189,13 @@ const numOrNull = (val: any): number | null => {
 
 const isLocked = (entry: any) => String(entry || "").toUpperCase() === "CL";
 
+/* A trip has a saved outward movement only when all three outward readings
+   are present. Inward entry is blocked until then. */
 const hasOutwardData = (hdr: any) => {
-  const v = hdr?.OUT_ODOMETER;
-  return v !== null && v !== undefined && String(v).trim() !== "";
+  if (!hdr?.OUT_TIME) return false;
+  if (numOrNull(hdr?.OUT_ODOMETER) === null) return false;
+  if (numOrNull(hdr?.OUT_FUEL_LEVEL) === null) return false;
+  return true;
 };
 
 const hasInwardData = (hdr: any) =>
@@ -207,6 +225,7 @@ const emptyForm = (): Record<string, any> => ({
   TO_LOCATION_ID: "",
   DESTINATION: "",
   PURPOSE: "",
+  CONSIGNMENT_NO: "",
   OUT_TIME: nowDateTimeInput(),
   OUT_ODOMETER: "",
   OUT_FUEL_LEVEL: "",
@@ -237,6 +256,13 @@ const fromHdr = (hdr: any): Record<string, any> => ({
   TO_LOCATION_NAME: hdr?.TO_LOCATION_NAME || "",
   DESTINATION: hdr?.DESTINATION || "",
   PURPOSE: hdr?.PURPOSE || "",
+  CONSIGNMENT_NO: hdr?.CONSIGNMENT_NO || "",
+  CUSTOMER_NAME: hdr?.CUSTOMER_NAME || "",
+  CONSIGNEE_NAME: hdr?.CONSIGNEE_NAME || "",
+  CONSIGNEE_PHONE: hdr?.CONSIGNEE_PHONE || "",
+  CONSIGNEE_ADDRESS: hdr?.CONSIGNEE_ADDRESS || "",
+  EXPECTED_DELIVERY: toDateTimeInput(hdr?.EXPECTED_DELIVERY),
+  CONSIGNMENT_STATUS: hdr?.CONSIGNMENT_STATUS || "",
   OUT_TIME: toDateTimeInput(hdr?.OUT_TIME),
   OUT_ODOMETER: hdr?.OUT_ODOMETER ?? "",
   OUT_FUEL_LEVEL: hdr?.OUT_FUEL_LEVEL ?? "",
@@ -289,6 +315,109 @@ function StatusBadge({
   );
 }
 
+const consignmentStatusMeta = (status?: string | null) => {
+  const entry = String(status || "DR").toUpperCase();
+  if (entry === "DP") {
+    return { label: "Dispatched", className: "bg-sky-500/10 text-sky-600 border-sky-200" };
+  }
+  if (entry === "DL") {
+    return { label: "Delivered", className: "bg-green-500/10 text-green-600 border-green-200" };
+  }
+  if (entry === "CN") {
+    return { label: "Cancelled", className: "bg-red-500/10 text-red-600 border-red-200" };
+  }
+  return { label: "Pending Dispatch", className: "bg-amber-500/10 text-amber-600 border-amber-200" };
+};
+
+function ConsignmentStatusBadge({ status }: { status?: string | null }) {
+  const meta = consignmentStatusMeta(status);
+  return (
+    <Badge
+      variant="outline"
+      className={`${meta.className} px-2 py-0.5 text-[10px] uppercase font-bold`}
+    >
+      {meta.label}
+    </Badge>
+  );
+}
+
+function ConsignmentStopsTable({ stops }: { stops: any[] }) {
+  if (!stops.length) return null;
+  return (
+    <div className="overflow-x-auto rounded-lg border border-slate-300">
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="border-b border-slate-300 bg-slate-100">
+            {[
+              "#",
+              "Customer",
+              "Stop Location",
+              "Address",
+              "Contact",
+              "Planned Time",
+              "Delivered On",
+              "Delivered At",
+              "Products",
+              "Qty",
+              "Freight",
+              "Status",
+            ].map((h) => (
+              <th
+                key={h}
+                className={`p-2 text-[10px] font-semibold uppercase text-slate-600 ${
+                  h === "Products" || h === "Qty" || h === "Freight" ? "text-right" : "text-left"
+                }`}
+              >
+                {h}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {stops.map((stop, index) => (
+            <tr key={stop.STOP_ID ?? stop.STOP_SEQ ?? index} className="border-b border-slate-200 last:border-b-0">
+              <td className="p-2 text-xs text-slate-500">{index + 1}</td>
+              <td className="p-2 text-xs font-medium text-slate-900">{stop.CUSTOMER_NAME || "—"}</td>
+              <td className="p-2 text-xs text-slate-700">{stop.LOCATION_NAME || "—"}</td>
+              <td className="p-2 text-xs text-slate-700">{stop.STOP_ADDRESS || "—"}</td>
+              <td className="p-2 text-xs text-slate-700">
+                {[stop.CONTACT_NAME, stop.CONTACT_PHONE].filter(Boolean).join(" · ") || "—"}
+              </td>
+              <td className="p-2 text-xs text-slate-700">
+                {stop.PLANNED_TIME ? fmtDT(stop.PLANNED_TIME) : "—"}
+              </td>
+              <td className="p-2 text-xs text-slate-700">
+                {stop.ACTUAL_TIME ? fmtDT(stop.ACTUAL_TIME) : "—"}
+              </td>
+              <td className="p-2 text-xs text-slate-700">
+                {stop.DELIVERY_PLACE || "—"}
+              </td>
+              <td className="p-2 text-right text-xs text-slate-700">{stop.PRODUCT_COUNT ?? "—"}</td>
+              <td className="p-2 text-right text-xs text-slate-700">
+                {stop.TOTAL_QUANTITY !== null && stop.TOTAL_QUANTITY !== undefined
+                  ? fmtNum(stop.TOTAL_QUANTITY, 3)
+                  : "—"}
+              </td>
+              <td className="p-2 text-right text-xs text-slate-700">
+                {stop.FREIGHT_AMOUNT !== null && stop.FREIGHT_AMOUNT !== undefined
+                  ? `${stop.CURRENCY_NAME || ""} ${fmtNum(stop.FREIGHT_AMOUNT, 2)}`.trim()
+                  : "—"}
+              </td>
+              <td className="p-2 text-xs text-slate-700">
+                {stop.STOP_STATUS === "RE"
+                  ? "Reached"
+                  : stop.STOP_STATUS === "DL"
+                    ? "Delivered"
+                    : "Pending"}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function ProductLineGrid({
   title,
   movement,
@@ -299,6 +428,7 @@ function ProductLineGrid({
   disabled,
   required = true,
   onRemoveSaved,
+  compareLines,
 }: {
   title: string;
   movement: "OUT" | "IN";
@@ -309,6 +439,9 @@ function ProductLineGrid({
   disabled: boolean;
   required?: boolean;
   onRemoveSaved: (id: number) => void;
+  /* Outward lines, so the inward grid can show the returned-vs-loaded
+     variance for the same product. */
+  compareLines?: LineRow[];
 }) {
   const { toast } = useToast();
   const [draft, setDraft] = useState({
@@ -401,6 +534,34 @@ function ProductLineGrid({
     if (editingKey === line.key) resetDraft();
   };
 
+  /* Returned quantity against what the truck left with, matched per product
+     (and UOM). A negative variance is a shortage, positive is an excess. */
+  const showVariance = movement === "IN" && !!compareLines;
+  const outByProduct = useMemo(() => {
+    const map = new Map<string, number>();
+    (compareLines || []).forEach((line) => {
+      const key = `${line.PRODUCT_ID}|${line.UOM_ID}`;
+      const qty = Number(line.QUANTITY);
+      map.set(key, (map.get(key) || 0) + (Number.isFinite(qty) ? qty : 0));
+    });
+    return map;
+  }, [compareLines]);
+
+  const varianceOf = (line: LineRow): number | null => {
+    if (!showVariance) return null;
+    const key = `${line.PRODUCT_ID}|${line.UOM_ID}`;
+    if (!outByProduct.has(key)) return null;
+    const qty = Number(line.QUANTITY);
+    if (!Number.isFinite(qty)) return null;
+    return qty - (outByProduct.get(key) || 0);
+  };
+
+  const inTotal = lines.reduce((sum, l) => sum + (Number(l.QUANTITY) || 0), 0);
+  const outTotal = (compareLines || []).reduce(
+    (sum, l) => sum + (Number(l.QUANTITY) || 0),
+    0
+  );
+
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
@@ -411,6 +572,32 @@ function ProductLineGrid({
           {movement}
         </Badge>
       </div>
+
+      {showVariance && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border bg-muted/20 px-3 py-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+          <span>
+            Loaded Out: <span className="text-foreground">{outTotal}</span>
+          </span>
+          <span>
+            Returned In: <span className="text-foreground">{inTotal}</span>
+          </span>
+          <span>
+            Variance:{" "}
+            <span
+              className={
+                inTotal - outTotal === 0
+                  ? "text-green-600"
+                  : inTotal - outTotal < 0
+                    ? "text-destructive"
+                    : "text-amber-600"
+              }
+            >
+              {inTotal - outTotal > 0 ? "+" : ""}
+              {Number((inTotal - outTotal).toFixed(3))}
+            </span>
+          </span>
+        </div>
+      )}
 
       {!disabled && (
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 rounded-lg border bg-muted/20 p-3">
@@ -503,6 +690,11 @@ function ProductLineGrid({
               <th className="text-left p-2 font-semibold text-muted-foreground uppercase text-[10px]">Product</th>
               <th className="text-left p-2 font-semibold text-muted-foreground uppercase text-[10px]">UOM</th>
               <th className="text-right p-2 font-semibold text-muted-foreground uppercase text-[10px]">Qty</th>
+              {showVariance && (
+                <th className="text-right p-2 font-semibold text-muted-foreground uppercase text-[10px]">
+                  Variance
+                </th>
+              )}
               <th className="text-left p-2 font-semibold text-muted-foreground uppercase text-[10px]">Remarks</th>
               {!disabled && (
                 <th className="text-left p-2 font-semibold text-muted-foreground uppercase text-[10px] w-24">Actions</th>
@@ -520,6 +712,32 @@ function ProductLineGrid({
                   {uomOf(line.UOM_ID)?.UOM_NAME || line.UOM_NAME || "-"}
                 </td>
                 <td className="p-2 text-xs text-right">{line.QUANTITY}</td>
+                {showVariance && (
+                  <td className="p-2 text-xs text-right">
+                    {(() => {
+                      const variance = varianceOf(line);
+                      if (variance === null) {
+                        return <span className="text-muted-foreground">Not loaded out</span>;
+                      }
+                      const rounded = Number(variance.toFixed(3));
+                      return (
+                        <span
+                          className={
+                            rounded === 0
+                              ? "font-semibold text-green-600"
+                              : rounded < 0
+                                ? "font-semibold text-destructive"
+                                : "font-semibold text-amber-600"
+                          }
+                        >
+                          {rounded > 0 ? "+" : ""}
+                          {rounded}
+                          {rounded === 0 ? " ✓" : ""}
+                        </span>
+                      );
+                    })()}
+                  </td>
+                )}
                 <td className="p-2 text-xs">{line.REMARKS || "-"}</td>
                 {!disabled && (
                   <td className="p-2">
@@ -548,7 +766,7 @@ function ProductLineGrid({
             {lines.length === 0 && (
               <tr>
                 <td
-                  colSpan={disabled ? 5 : 6}
+                  colSpan={(disabled ? 5 : 6) + (showVariance ? 1 : 0)}
                   className="p-6 text-center text-xs text-muted-foreground"
                 >
                   No product lines yet
@@ -586,10 +804,20 @@ function ViewField({
 function ViewProductTable({
   lines,
   emptyText,
+  compareLines,
 }: {
   lines: LineRow[];
   emptyText: string;
+  compareLines?: LineRow[];
 }) {
+  const showVariance = !!compareLines;
+  const outByProduct = new Map<string, number>();
+  (compareLines || []).forEach((line) => {
+    const key = `${line.PRODUCT_ID}|${line.UOM_ID}`;
+    const qty = Number(line.QUANTITY);
+    outByProduct.set(key, (outByProduct.get(key) || 0) + (Number.isFinite(qty) ? qty : 0));
+  });
+
   return (
     <div className="overflow-x-auto rounded-lg border border-slate-300">
       <table className="w-full text-sm">
@@ -599,24 +827,60 @@ function ViewProductTable({
             <th className="p-2 text-left text-[10px] font-semibold uppercase text-slate-600">Product</th>
             <th className="p-2 text-left text-[10px] font-semibold uppercase text-slate-600">UOM</th>
             <th className="p-2 text-right text-[10px] font-semibold uppercase text-slate-600">Qty</th>
+            {showVariance && (
+              <th className="p-2 text-right text-[10px] font-semibold uppercase text-slate-600">
+                Variance
+              </th>
+            )}
             <th className="p-2 text-left text-[10px] font-semibold uppercase text-slate-600">Remarks</th>
           </tr>
         </thead>
         <tbody>
-          {lines.map((line, index) => (
-            <tr key={line.key} className="border-b border-slate-200 last:border-b-0">
-              <td className="p-2 text-xs text-slate-500">{index + 1}</td>
-              <td className="p-2 text-xs font-medium text-slate-900">
-                {line.PRODUCT_NAME || "—"}
-              </td>
-              <td className="p-2 text-xs text-slate-700">{line.UOM_NAME || "—"}</td>
-              <td className="p-2 text-right text-xs text-slate-900">{line.QUANTITY || "—"}</td>
-              <td className="p-2 text-xs text-slate-700">{line.REMARKS || "—"}</td>
-            </tr>
-          ))}
+          {lines.map((line, index) => {
+            const key = `${line.PRODUCT_ID}|${line.UOM_ID}`;
+            const hasOut = outByProduct.has(key);
+            const variance = hasOut
+              ? Number((Number(line.QUANTITY) - (outByProduct.get(key) || 0)).toFixed(3))
+              : null;
+            return (
+              <tr key={line.key} className="border-b border-slate-200 last:border-b-0">
+                <td className="p-2 text-xs text-slate-500">{index + 1}</td>
+                <td className="p-2 text-xs font-medium text-slate-900">
+                  {line.PRODUCT_NAME || "—"}
+                </td>
+                <td className="p-2 text-xs text-slate-700">{line.UOM_NAME || "—"}</td>
+                <td className="p-2 text-right text-xs text-slate-900">{line.QUANTITY || "—"}</td>
+                {showVariance && (
+                  <td className="p-2 text-right text-xs font-semibold">
+                    {variance === null ? (
+                      <span className="font-normal text-slate-500">Not loaded out</span>
+                    ) : (
+                      <span
+                        className={
+                          variance === 0
+                            ? "text-green-700"
+                            : variance < 0
+                              ? "text-red-700"
+                              : "text-amber-700"
+                        }
+                      >
+                        {variance > 0 ? "+" : ""}
+                        {variance}
+                        {variance === 0 ? " ✓" : ""}
+                      </span>
+                    )}
+                  </td>
+                )}
+                <td className="p-2 text-xs text-slate-700">{line.REMARKS || "—"}</td>
+              </tr>
+            );
+          })}
           {lines.length === 0 && (
             <tr>
-              <td colSpan={5} className="p-5 text-center text-xs text-slate-500">
+              <td
+                colSpan={showVariance ? 6 : 5}
+                className="p-5 text-center text-xs text-slate-500"
+              >
                 {emptyText}
               </td>
             </tr>
@@ -632,6 +896,9 @@ export default function TruckTripLogPage() {
   const { items, loading, error } = useAppSelector((s) => s.truckTrip);
   const { toast } = useToast();
   const linkPagesId = useLinkPagesId(293);
+  /* Only the transport office may add or change trips; every other role gets
+     the scoped list and a read-only view. */
+  const canManage = useFleetManage();
 
   const [mode, setMode] = useState<"list" | "form">("list");
   const [viewOnly, setViewOnly] = useState(false);
@@ -645,6 +912,8 @@ export default function TruckTripLogPage() {
   const [formLoading, setFormLoading] = useState(false);
   const [deleteTripNo, setDeleteTripNo] = useState<string | null>(null);
   const [conversationTrip, setConversationTrip] = useState<any>(null);
+  const [consignmentOptions, setConsignmentOptions] = useState<any[]>([]);
+  const [consignmentsLoading, setConsignmentsLoading] = useState(false);
 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
@@ -734,6 +1003,8 @@ export default function TruckTripLogPage() {
       if (!term) return true;
       return [
         t.TRIP_NO,
+        t.CONSIGNMENT_NO,
+        t.CUSTOMER_NAME,
         t.TRUCK_NO,
         t.DRIVER_FULL_NAME,
         t.DRIVER_NAME,
@@ -767,6 +1038,10 @@ export default function TruckTripLogPage() {
   const locked = isLocked(form.STATUS_ENTRY);
   const readOnly = locked || viewOnly;
   const outwardReadOnly = readOnly || outwardLocked;
+  /* Outward-first rule: a trip must have a saved outward movement (its
+     truck + consignment already dispatched) before inward can be entered. */
+  const outwardSaved = Boolean(form.tripNo) && hasOutwardData(form);
+  const inwardReadOnly = readOnly || !outwardSaved;
 
   const totalKm = useMemo(() => {
     const out = numOrNull(form.OUT_ODOMETER);
@@ -793,6 +1068,7 @@ export default function TruckTripLogPage() {
     setForm((f) => ({ ...f, [key]: value }));
 
   const onTruckChange = (value: string) => {
+    if (outwardLocked) return;
     const truck = trucks.find((t: any) => String(t.TRUCK_ID) === value);
     /* Driver details come resolved from the backend (Driver-Truck Mapping
        takes priority, Driver Master supplies name + phone). */
@@ -805,6 +1081,90 @@ export default function TruckTripLogPage() {
     }));
   };
 
+  /* Draft consignments that can still be dispatched. When a trip is open the
+     consignment already linked to it is included so the dropdown resolves. */
+  const loadConsignmentOptions = useCallback(
+    async (tripNo?: string) => {
+      setConsignmentsLoading(true);
+      try {
+        const url = `${API_URL}/truck-trip-log/consignment-options${
+          tripNo ? `?tripNo=${encodeURIComponent(tripNo)}` : ""
+        }`;
+        const rows = await fetchList(url);
+        setConsignmentOptions(rows || []);
+      } catch (err: any) {
+        setConsignmentOptions([]);
+        toast({
+          variant: "destructive",
+          title: "Error",
+          description: err?.message || "Failed to load consignments",
+          duration: DEFAULT_TOAST_DURATION,
+        });
+      } finally {
+        setConsignmentsLoading(false);
+      }
+    },
+    [toast]
+  );
+
+  const selectedConsignment = useMemo(
+    () =>
+      consignmentOptions.find(
+        (c: any) => String(c.CONSIGNMENT_NO) === String(form.CONSIGNMENT_NO)
+      ) || null,
+    [consignmentOptions, form.CONSIGNMENT_NO]
+  );
+
+  /* Selecting a consignment fills the trip with the job details so the
+     outward movement matches what was planned in Consignment Work. */
+  const onConsignmentChange = (value: string) => {
+    if (!value) {
+      setForm((f) => ({ ...f, CONSIGNMENT_NO: "" }));
+      return;
+    }
+    const c = consignmentOptions.find((x: any) => String(x.CONSIGNMENT_NO) === value);
+    setForm((f) => ({
+      ...f,
+      CONSIGNMENT_NO: value,
+      CUSTOMER_NAME: c?.CUSTOMER_NAME || "",
+      CONSIGNEE_NAME: c?.CONSIGNEE_NAME || "",
+      CONSIGNEE_PHONE: c?.CONSIGNEE_PHONE || "",
+      CONSIGNEE_ADDRESS: c?.CONSIGNEE_ADDRESS || "",
+      EXPECTED_DELIVERY: toDateTimeInput(c?.EXPECTED_DELIVERY),
+      CONSIGNMENT_STATUS: c?.STATUS_ENTRY || "DR",
+      TRUCK_ID: c?.TRUCK_ID ? String(c.TRUCK_ID) : f.TRUCK_ID,
+      TRUCK_NO: c?.TRUCK_NO || f.TRUCK_NO,
+      TRAILER_ID: c?.TRAILER_ID ? String(c.TRAILER_ID) : f.TRAILER_ID,
+      DRIVER_EMP_ID: c?.DRIVER_EMP_ID ? String(c.DRIVER_EMP_ID) : c?.DRIVER_NAME ? "" : f.DRIVER_EMP_ID,
+      DRIVER_NAME: c?.DRIVER_NAME || f.DRIVER_NAME,
+      DRIVER_PHONE: c?.DRIVER_PHONE || f.DRIVER_PHONE,
+      TRIP_TEMPLATE_ID: c?.TRIP_TEMPLATE_ID ? String(c.TRIP_TEMPLATE_ID) : f.TRIP_TEMPLATE_ID,
+      FROM_LOCATION_ID: c?.FROM_LOCATION_ID ? String(c.FROM_LOCATION_ID) : f.FROM_LOCATION_ID,
+      FROM_LOCATION_NAME: c?.FROM_LOCATION_NAME || f.FROM_LOCATION_NAME,
+      TO_LOCATION_ID: c?.TO_LOCATION_ID ? String(c.TO_LOCATION_ID) : f.TO_LOCATION_ID,
+      TO_LOCATION_NAME: c?.TO_LOCATION_NAME || f.TO_LOCATION_NAME,
+      DESTINATION: c?.DESTINATION || f.DESTINATION,
+      PURPOSE: c?.PURPOSE || f.PURPOSE,
+    }));
+
+    /* Prefill the outward lines from the consignment products, but never
+       overwrite lines that were already saved with the trip. */
+    if (!outwardLocked) {
+      const products = Array.isArray(c?.PRODUCTS) ? c.PRODUCTS : [];
+      setOutLines(
+        products.map((p: any) => ({
+          key: nextLineKey(),
+          PRODUCT_ID: p.PRODUCT_ID ?? "",
+          PRODUCT_NAME: p.PRODUCT_NAME,
+          UOM_ID: p.UOM_ID ?? "",
+          UOM_NAME: p.UOM_NAME,
+          QUANTITY: p.QUANTITY === null || p.QUANTITY === undefined ? "" : String(p.QUANTITY),
+          REMARKS: p.REMARKS || "",
+        }))
+      );
+    }
+  };
+
   const loadTrip = useCallback(
     async (tripNo: string) => {
       setFormLoading(true);
@@ -814,8 +1174,12 @@ export default function TruckTripLogPage() {
           dispatch(fetchTruckTripDtls(tripNo)).unwrap(),
         ]);
         if (hdr) {
+          const savedOutward = hasOutwardData(hdr);
           setForm(fromHdr(hdr));
-          setOutwardLocked(hasOutwardData(hdr));
+          setOutwardLocked(savedOutward);
+          /* Once the outward is saved it is locked; reopen on Inward so the
+             only active entry section is the truck return. */
+          setEntrySection(savedOutward ? "IN" : "");
         }
         setOutLines(toLines(dtls || [], "OUT"));
         setInLines(toLines(dtls || [], "IN"));
@@ -834,7 +1198,9 @@ export default function TruckTripLogPage() {
   );
 
   const openAdd = () => {
+    if (!canManage) return;
     refetchTrucks();
+    loadConsignmentOptions();
     setViewOnly(false);
     setOutwardLocked(false);
     setEntrySection("");
@@ -848,9 +1214,11 @@ export default function TruckTripLogPage() {
   const openTrip = async (item: any, readOnlyView = false) => {
     refetchTrucks();
     const tripNo = item.tripNo || item.TRIP_NO;
-    setViewOnly(readOnlyView || isLocked(item.STATUS_ENTRY));
-    setOutwardLocked(hasOutwardData(item));
-    setEntrySection("");
+    loadConsignmentOptions(tripNo);
+    setViewOnly(readOnlyView || !canManage || isLocked(item.STATUS_ENTRY));
+    const savedOutward = hasOutwardData(item);
+    setOutwardLocked(savedOutward);
+    setEntrySection(savedOutward ? "IN" : "");
     setMode("form");
     setForm(fromHdr(item));
     setOutLines([]);
@@ -872,12 +1240,14 @@ export default function TruckTripLogPage() {
     TO_LOCATION_ID: form.TO_LOCATION_ID ? Number(form.TO_LOCATION_ID) : null,
     DESTINATION: form.DESTINATION?.trim() || null,
     PURPOSE: form.PURPOSE?.trim() || null,
+    CONSIGNMENT_NO: form.CONSIGNMENT_NO || null,
     OUT_TIME: form.OUT_TIME || null,
     OUT_ODOMETER: numOrNull(form.OUT_ODOMETER),
     OUT_FUEL_LEVEL: numOrNull(form.OUT_FUEL_LEVEL),
-    IN_TIME: form.IN_TIME || null,
-    IN_ODOMETER: numOrNull(form.IN_ODOMETER),
-    IN_FUEL_LEVEL: numOrNull(form.IN_FUEL_LEVEL),
+    /* Inward is never sent until the outward has been saved for this trip. */
+    IN_TIME: outwardSaved ? form.IN_TIME || null : null,
+    IN_ODOMETER: outwardSaved ? numOrNull(form.IN_ODOMETER) : null,
+    IN_FUEL_LEVEL: outwardSaved ? numOrNull(form.IN_FUEL_LEVEL) : null,
     REMARKS: form.REMARKS?.trim() || null,
     LINK_ID: linkPagesId,
   });
@@ -1003,6 +1373,7 @@ export default function TruckTripLogPage() {
   };
 
   const handleSubmit = async () => {
+    if (!canManage) return;
     const outwardInvalid = validateOutward();
     if (outwardInvalid) {
       setEntrySection("OUT");
@@ -1011,6 +1382,15 @@ export default function TruckTripLogPage() {
     }
 
     if (hasInwardEntry) {
+      if (!outwardSaved) {
+        setEntrySection("OUT");
+        toast({
+          title: "Save the outward movement first, then record the inward.",
+          variant: "destructive",
+          duration: DEFAULT_TOAST_DURATION,
+        });
+        return;
+      }
       const inwardInvalid = validateForSubmit();
       if (inwardInvalid) {
         setEntrySection("IN");
@@ -1026,13 +1406,15 @@ export default function TruckTripLogPage() {
       if (hasInwardEntry) {
         await dispatch(submitTruckTrip(tripNo)).unwrap();
         await loadTrip(tripNo);
+        await loadConsignmentOptions(tripNo);
         await dispatch(fetchTruckTrips({ status: statusFilter }));
         setViewOnly(true);
         toast({ title: "Truck trip submitted and completed", duration: DEFAULT_TOAST_DURATION });
       } else {
         await loadTrip(tripNo);
+        await loadConsignmentOptions(tripNo);
         await dispatch(fetchTruckTrips({ status: statusFilter }));
-        setEntrySection("");
+        setEntrySection("IN");
         toast({
           title: "Outward saved as Draft",
           description: "Add inward details when the truck returns, then Submit again.",
@@ -1080,12 +1462,14 @@ export default function TruckTripLogPage() {
               Record the outward trip, then add inward details when the truck returns
             </p>
           </div>
-          <Button
-            onClick={openAdd}
-            className="bg-primary text-primary-foreground hover:bg-primary/90"
-          >
-            <Plus className="w-4 h-4 mr-2" /> Add Trip
-          </Button>
+          {canManage && (
+            <Button
+              onClick={openAdd}
+              className="bg-primary text-primary-foreground hover:bg-primary/90"
+            >
+              <Plus className="w-4 h-4 mr-2" /> Add Trip
+            </Button>
+          )}
         </div>
 
         <div className="bg-card rounded-xl border p-4 sm:p-6 shadow-sm overflow-hidden w-full">
@@ -1154,6 +1538,7 @@ export default function TruckTripLogPage() {
                       Actions
                     </th>
                     <th className="text-left p-3 font-semibold text-muted-foreground uppercase text-xs">Trip No</th>
+                    <th className="text-left p-3 font-semibold text-muted-foreground uppercase text-xs">Consignment</th>
                     <th className="text-left p-3 font-semibold text-muted-foreground uppercase text-xs">Date</th>
                     <th className="text-left p-3 font-semibold text-muted-foreground uppercase text-xs">Truck</th>
                     <th className="text-left p-3 font-semibold text-muted-foreground uppercase text-xs">Driver</th>
@@ -1171,7 +1556,7 @@ export default function TruckTripLogPage() {
                     /* Edit is only for an outward-only draft. Once inward is
                        recorded (or the trip is completed) it is not editable. */
                     const canEdit =
-                      !submitted && hasOutwardData(item) && !hasInwardData(item);
+                      canManage && !submitted && hasOutwardData(item) && !hasInwardData(item);
                     return (
                       <tr
                         key={item.id || tripNo || idx}
@@ -1205,7 +1590,7 @@ export default function TruckTripLogPage() {
                             >
                               <MessageSquare className="w-4 h-4 text-muted-foreground" />
                             </button>
-                            {!submitted && (
+                            {canManage && !submitted && (
                               <button
                                 type="button"
                                 onClick={() => setDeleteTripNo(tripNo)}
@@ -1218,6 +1603,16 @@ export default function TruckTripLogPage() {
                           </div>
                         </td>
                         <td className="p-3 font-medium">{tripNo}</td>
+                        <td className="p-3 text-xs">
+                          {item.CONSIGNMENT_NO ? (
+                            <div className="flex flex-col">
+                              <span className="font-medium text-foreground">{item.CONSIGNMENT_NO}</span>
+                              <span className="text-muted-foreground">{item.CUSTOMER_NAME || "—"}</span>
+                            </div>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
                         <td className="p-3">{fmtDate(item.TRIP_DATE)}</td>
                         <td className="p-3">{item.TRUCK_NO || "-"}</td>
                         <td className="p-3">{item.DRIVER_FULL_NAME || item.DRIVER_NAME || "-"}</td>
@@ -1239,7 +1634,7 @@ export default function TruckTripLogPage() {
                   })}
                   {paginated.length === 0 && (
                     <tr>
-                      <td colSpan={10} className="p-8 text-center text-muted-foreground">
+                      <td colSpan={11} className="p-8 text-center text-muted-foreground">
                         No truck trips found
                       </td>
                     </tr>
@@ -1396,12 +1791,12 @@ export default function TruckTripLogPage() {
             <ArrowLeft className="w-4 h-4 mr-1" /> Back
           </Button>
           <div className="flex gap-2">
-            {viewOnly && !locked && hasOutwardData(form) && !hasInwardData(form) && (
+            {canManage && viewOnly && !locked && hasOutwardData(form) && !hasInwardData(form) && (
               <Button
                 variant="outline"
                 size="sm"
                 onClick={() => {
-                  setEntrySection("");
+                  setEntrySection("IN");
                   setViewOnly(false);
                 }}
                 className="h-9"
@@ -1456,6 +1851,47 @@ export default function TruckTripLogPage() {
               </div>
             </div>
           </header>
+
+          {form.CONSIGNMENT_NO && (
+            <section className="space-y-3">
+              <h2 className="flex items-center gap-2 border-l-4 border-slate-800 pl-2 text-xs font-bold uppercase tracking-[0.15em] text-slate-800">
+                <Package className="w-4 h-4" /> Consignment
+              </h2>
+              <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2 lg:grid-cols-4">
+                <ViewField label="Consignment No" value={form.CONSIGNMENT_NO} />
+                <ViewField
+                  label="Consignment Status"
+                  value={consignmentStatusMeta(form.CONSIGNMENT_STATUS).label}
+                />
+                <ViewField
+                  label="Customers"
+                  value={
+                    selectedConsignment?.CUSTOMER_LIST ||
+                    form.CUSTOMER_NAME ||
+                    form.CONSIGNEE_NAME
+                  }
+                />
+                <ViewField
+                  label="Delivery Stops"
+                  value={
+                    selectedConsignment?.STOP_COUNT ??
+                    (Array.isArray(selectedConsignment?.STOPS)
+                      ? selectedConsignment!.STOPS.length
+                      : 0)
+                  }
+                />
+                <ViewField label="Expected Delivery" value={fmtDT(form.EXPECTED_DELIVERY)} />
+                <ViewField label="Consignee" value={form.CONSIGNEE_NAME} />
+                <ViewField label="Consignee Phone" value={form.CONSIGNEE_PHONE} />
+                <ViewField
+                  label="Consignee Address"
+                  value={form.CONSIGNEE_ADDRESS}
+                  className="sm:col-span-2"
+                />
+              </div>
+              <ConsignmentStopsTable stops={selectedConsignment?.STOPS || []} />
+            </section>
+          )}
 
           <section className="space-y-3">
             <h2 className="flex items-center gap-2 border-l-4 border-slate-800 pl-2 text-xs font-bold uppercase tracking-[0.15em] text-slate-800">
@@ -1547,6 +1983,7 @@ export default function TruckTripLogPage() {
             <ViewProductTable
               lines={inLines}
               emptyText="No inward products recorded"
+              compareLines={outLines}
             />
           </section>
 
@@ -1600,11 +2037,9 @@ export default function TruckTripLogPage() {
                 ? "This trip is completed and locked"
                 : viewOnly
                   ? "Viewing trip details (read only)"
-                  : form.tripNo
-                    ? outwardLocked
-                      ? "Outward is saved. Select Inward to record the truck return, then Submit."
-                      : "Update the outward details, then Submit."
-                    : "Fill the trip details and outward entry, then Submit."}
+                  : outwardSaved
+                    ? "Outward is saved. Select Inward to record the truck return, then Submit."
+                    : "Fill the trip details and save the outward movement first. Inward unlocks after that."}
             </p>
           </div>
         </div>
@@ -1626,6 +2061,114 @@ export default function TruckTripLogPage() {
           <Loader2 className="w-4 h-4 animate-spin" /> Loading trip...
         </div>
       )}
+
+      {/* Consignment job */}
+      <section className="rounded-xl border bg-card p-4 sm:p-6 shadow-sm space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Package className="w-4 h-4 text-primary" />
+            <h2 className="text-sm font-semibold uppercase tracking-wider">Consignment Job</h2>
+            <span className="text-[10px] normal-case tracking-normal text-muted-foreground">
+              Optional
+            </span>
+          </div>
+          <a
+            href="/consignment-work"
+            target="_blank"
+            rel="noreferrer"
+            className="text-[10px] font-semibold uppercase tracking-wider text-primary hover:underline"
+          >
+            Open Consignment Work
+          </a>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="sm:col-span-2">
+            <Label className="text-xs">Consignment</Label>
+            <Select
+              value={form.CONSIGNMENT_NO || ""}
+              onValueChange={onConsignmentChange}
+              disabled={readOnly || outwardLocked || consignmentsLoading}
+            >
+              <SelectTrigger className="h-9 text-xs">
+                <SelectValue
+                  placeholder={
+                    consignmentsLoading
+                      ? "Loading consignments..."
+                      : outwardLocked
+                        ? "Outward already saved"
+                        : "No consignment (direct trip)"
+                  }
+                />
+              </SelectTrigger>
+              <SelectContent>
+                {form.CONSIGNMENT_NO && !selectedConsignment && (
+                  <SelectItem value={form.CONSIGNMENT_NO}>{form.CONSIGNMENT_NO}</SelectItem>
+                )}
+                {consignmentOptions.map((c: any) => (
+                  <SelectItem key={c.CONSIGNMENT_NO} value={String(c.CONSIGNMENT_NO)}>
+                    {`${c.CONSIGNMENT_NO} · ${c.CUSTOMER_LIST || c.CUSTOMER_NAME || "No customer"} (${consignmentStatusMeta(c.STATUS_ENTRY).label})`}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <p className="mt-1 text-[10px] text-muted-foreground">
+              {outwardLocked
+                ? "The consignment is locked once the outward movement is saved."
+                : "Selecting a draft consignment fills the truck, driver, route and outward products."}
+            </p>
+          </div>
+          <div className="flex items-end">
+            {form.CONSIGNMENT_NO ? (
+              <div className="flex items-center gap-2">
+                <ConsignmentStatusBadge status={form.CONSIGNMENT_STATUS} />
+                <span className="text-xs text-muted-foreground">
+                  {form.CONSIGNMENT_STATUS === "DL"
+                    ? "Goods delivered"
+                    : form.CONSIGNMENT_STATUS === "DP"
+                      ? "Truck has left the yard"
+                      : "Waiting for dispatch"}
+                </span>
+              </div>
+            ) : (
+              <span className="text-xs text-muted-foreground">
+                The trip can also run without a consignment.
+              </span>
+            )}
+          </div>
+        </div>
+
+        {form.CONSIGNMENT_NO && (
+          <div className="space-y-3 rounded-lg border bg-muted/20 p-3">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+              <ViewField label="Customers" value={selectedConsignment?.CUSTOMER_LIST || form.CUSTOMER_NAME} />
+              <ViewField label="Primary Consignee" value={form.CONSIGNEE_NAME} />
+              <ViewField label="Consignee Phone" value={form.CONSIGNEE_PHONE} />
+              <ViewField
+                label="Expected Delivery"
+                value={form.EXPECTED_DELIVERY ? fmtDT(form.EXPECTED_DELIVERY) : ""}
+              />
+              <ViewField
+                label="Route"
+                value={
+                  form.FROM_LOCATION_NAME || form.TO_LOCATION_NAME
+                    ? `${form.FROM_LOCATION_NAME || "—"} → ${form.TO_LOCATION_NAME || "—"}`
+                    : ""
+                }
+                className="sm:col-span-2"
+              />
+              <ViewField
+                label="Delivery Stops"
+                value={
+                  selectedConsignment?.STOP_COUNT ??
+                  (Array.isArray(selectedConsignment?.STOPS) ? selectedConsignment!.STOPS.length : 0)
+                }
+              />
+            </div>
+            <ConsignmentStopsTable stops={selectedConsignment?.STOPS || []} />
+          </div>
+        )}
+      </section>
 
       {/* Trip details */}
       <section className="rounded-xl border bg-card p-4 sm:p-6 shadow-sm space-y-4">
@@ -1653,8 +2196,19 @@ export default function TruckTripLogPage() {
             />
           </div>
           <div>
-            <Label className="text-xs">Truck <span className="text-destructive">*</span></Label>
-            <Select value={form.TRUCK_ID || ""} onValueChange={onTruckChange} disabled={readOnly}>
+            <Label className="text-xs">
+              Truck <span className="text-destructive">*</span>
+              {outwardLocked && (
+                <span className="ml-1 text-[10px] font-normal text-muted-foreground">
+                  (locked after outward save)
+                </span>
+              )}
+            </Label>
+            <Select
+              value={form.TRUCK_ID || ""}
+              onValueChange={onTruckChange}
+              disabled={readOnly || outwardLocked}
+            >
               <SelectTrigger className={`h-9 text-xs ${!form.TRUCK_ID ? "border-red-500" : ""}`}>
                 <SelectValue placeholder="Select truck" />
               </SelectTrigger>
@@ -1804,15 +2358,25 @@ export default function TruckTripLogPage() {
                 <SelectValue placeholder="Select entry type" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="OUT">Outward (Truck Leaving)</SelectItem>
-                <SelectItem value="IN">Inward (Truck Returning)</SelectItem>
+                <SelectItem value="OUT" disabled={outwardSaved}>
+                  {outwardSaved
+                    ? "Outward (saved — locked)"
+                    : "Outward (Truck Leaving)"}
+                </SelectItem>
+                <SelectItem value="IN" disabled={!outwardSaved}>
+                  {outwardSaved
+                    ? "Inward (Truck Returning)"
+                    : "Inward (save outward first)"}
+                </SelectItem>
               </SelectContent>
             </Select>
           </div>
         </div>
         <p className="mt-2 text-[11px] text-muted-foreground">
           {entrySection === ""
-            ? "Select Outward to record the truck leaving, or Inward to record its return."
+            ? outwardSaved
+              ? "Outward is saved. Select Inward to record the truck's return, then Submit."
+              : "Outward must be entered and saved first. Inward becomes available once the outward movement is saved."
             : entrySection === "OUT"
               ? "Outward details are mandatory. Submitting with outward only keeps the trip as Draft."
               : "Inward is optional. Enter date/time, speedometer and fuel together when the truck returns."}
@@ -1864,16 +2428,21 @@ export default function TruckTripLogPage() {
             <Label className="text-xs">
               Out Speedometer Reading <span className="text-destructive">*</span>
             </Label>
-            <Input
-              type="number"
-              min="0"
-              step="0.01"
-              value={form.OUT_ODOMETER}
-              onChange={(e) => setFormKey("OUT_ODOMETER", e.target.value)}
-              disabled={outwardReadOnly}
-              placeholder="0.00"
-              className="h-9 text-xs"
-            />
+            <div className="relative">
+              <Input
+                type="number"
+                min="0"
+                step="0.01"
+                value={form.OUT_ODOMETER}
+                onChange={(e) => setFormKey("OUT_ODOMETER", e.target.value)}
+                disabled={outwardReadOnly}
+                placeholder="0.00"
+                className="h-9 text-xs pr-10"
+              />
+              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Km
+              </span>
+            </div>
           </div>
           <div>
             <Label className="flex items-center gap-1 text-xs">
@@ -1907,8 +2476,25 @@ export default function TruckTripLogPage() {
       </section>
       )}
 
+      {/* Inward is locked until the outward movement is saved for this trip */}
+      {entrySection === "IN" && !outwardSaved && (
+        <section className="rounded-xl border border-amber-300 bg-amber-50 p-4 sm:p-6 shadow-sm">
+          <div className="flex items-start gap-2 text-xs text-amber-900">
+            <Lock className="mt-0.5 h-4 w-4 shrink-0" />
+            <div>
+              <p className="font-semibold">Save the outward movement first</p>
+              <p className="mt-1">
+                Inward can be recorded only after this trip&apos;s truck and
+                consignment have a saved outward entry. Select Outward, fill the
+                outward details and Submit to save it, then Inward becomes available.
+              </p>
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* Inward */}
-      {entrySection === "IN" && (
+      {entrySection === "IN" && outwardSaved && (
       <section className="rounded-xl border bg-card p-4 sm:p-6 shadow-sm space-y-4">
         <div className="flex flex-wrap items-center gap-2">
           <Truck className="w-4 h-4 text-primary" />
@@ -1927,7 +2513,7 @@ export default function TruckTripLogPage() {
           <div>
             <div className="flex items-center justify-between gap-2">
               <Label className="text-xs">In Date &amp; Time</Label>
-              {!readOnly && (
+              {!inwardReadOnly && (
                 <button
                   type="button"
                   onClick={() => setFormKey("IN_TIME", nowDateTimeInput())}
@@ -1941,7 +2527,7 @@ export default function TruckTripLogPage() {
               type="datetime-local"
               value={form.IN_TIME || ""}
               onChange={(e) => setFormKey("IN_TIME", e.target.value)}
-              disabled={readOnly}
+              disabled={inwardReadOnly}
               className="h-9 text-xs"
             />
             <p className="mt-1 text-[10px] text-muted-foreground">
@@ -1950,16 +2536,21 @@ export default function TruckTripLogPage() {
           </div>
           <div>
             <Label className="text-xs">In Speedometer Reading</Label>
-            <Input
-              type="number"
-              min="0"
-              step="0.01"
-              value={form.IN_ODOMETER}
-              onChange={(e) => setFormKey("IN_ODOMETER", e.target.value)}
-              disabled={readOnly}
-              placeholder="0.00"
-              className="h-9 text-xs"
-            />
+            <div className="relative">
+              <Input
+                type="number"
+                min="0"
+                step="0.01"
+                value={form.IN_ODOMETER}
+                onChange={(e) => setFormKey("IN_ODOMETER", e.target.value)}
+                disabled={inwardReadOnly}
+                placeholder="0.00"
+                className="h-9 text-xs pr-10"
+              />
+              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                Km
+              </span>
+            </div>
           </div>
           <div>
             <Label className="flex items-center gap-1 text-xs">
@@ -1972,7 +2563,7 @@ export default function TruckTripLogPage() {
               step="0.01"
               value={form.IN_FUEL_LEVEL}
               onChange={(e) => setFormKey("IN_FUEL_LEVEL", e.target.value)}
-              disabled={readOnly}
+              disabled={inwardReadOnly}
               placeholder="0 - 100"
               className="h-9 text-xs"
             />
@@ -1992,9 +2583,10 @@ export default function TruckTripLogPage() {
           setLines={setInLines}
           products={products}
           uoms={uoms}
-          disabled={readOnly}
+          disabled={inwardReadOnly}
           required={false}
           onRemoveSaved={addDeletedLineId}
+          compareLines={outLines}
         />
       </section>
       )}

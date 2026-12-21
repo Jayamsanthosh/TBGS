@@ -85,6 +85,12 @@ export const updateUser = createAsyncThunk(
   async (item: UserGridData, { rejectWithValue }) => {
     try {
       const payload = { ...item, LOGIN_ID: Number(item.id) || item.LOGIN_ID };
+      /* The edit form leaves PASSWORD blank to mean "keep the current one".
+         Don't send the blank at all - the API treats a missing password as
+         "unchanged", while an empty string would otherwise risk a wipe. */
+      if (payload.PASSWORD !== undefined && String(payload.PASSWORD).trim() === "") {
+        delete payload.PASSWORD;
+      }
       const response = await fetch(`${API_URL}/users/${payload.LOGIN_ID}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },

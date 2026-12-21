@@ -6,8 +6,15 @@ export interface TruckServiceJobCardDtl {
   JC_DTL_ID?: number;
   JC_NO?: string;
   LINE_NO?: number;
-  PRODUCT_ID?: number | "";
+  PRODUCT_ID?: number | "" | null;
   PRODUCT_NAME?: string | null;
+  PRODUCT_CODE?: string | null;
+  WORK_DESCRIPTION?: string | null;
+  REQUIRED_QUANTITY?: number | string | null;
+  AVAILABLE_STOCK?: number | string | null;
+  UNIT?: string | null;
+  ESTIMATED_PRICE?: number | string | null;
+  TOTAL_AMOUNT?: number | string | null;
   PRODUCT_AMOUNT?: number | string | null;
   OLD_SERIAL_NO?: string | null;
   NEW_SERIAL_NO?: string | null;
@@ -39,6 +46,7 @@ export interface TruckServiceGridData {
   PROBLEM?: string;
   REMARKS?: string;
   STATUS_ENTRY?: string;
+  JOB_CARD_STATUS?: string | null;
   SECTION_HEAD_RESPONSE_PERSON_EMP_ID?: number;
   SECTION_HEAD_RESPONSE_DATE?: string;
   SECTION_HEAD_RESPONSE_STATUS?: string;
@@ -56,6 +64,30 @@ export interface TruckServiceGridData {
   NEXT_SERVICE_DUE_KM?: any;
   NEXT_SERVICE_DUE_DATE?: string;
   SERVICE_REMARKS?: string;
+  SERVICE_PRIORITY_ID?: number | string | null;
+  EXPECTED_COMPLETION_DATE?: string | null;
+  CURRENT_FUEL_LEVEL?: number | string | null;
+  INSPECTION_ENGINE_CONDITION?: string | null;
+  INSPECTION_BRAKE_CONDITION?: string | null;
+  INSPECTION_TYRE_CONDITION?: string | null;
+  INSPECTION_BATTERY_CONDITION?: string | null;
+  INSPECTION_CLUTCH_CONDITION?: string | null;
+  INSPECTION_GEARBOX_CONDITION?: string | null;
+  INSPECTION_SUSPENSION_CONDITION?: string | null;
+  INSPECTION_LIGHTS_CONDITION?: string | null;
+  INSPECTION_OIL_LEVEL?: string | null;
+  INSPECTION_COOLANT_LEVEL?: string | null;
+  INSPECTION_REMARKS?: string | null;
+  INSPECTION_CONDITION?: string | null;
+  WORK_CATEGORY?: string | null;
+  WORK_DESCRIPTION?: string | null;
+  WORK_MECHANIC?: string | null;
+  LABOUR_HOURS?: number | null;
+  WORK_REMARKS?: string | null;
+  SERVICE_REPLACED_PARTS?: string | null;
+  TOTAL_SPARE_PARTS_COST?: number | string | null;
+  OTHER_CHARGES?: number | string | null;
+  FINAL_INSPECTION_REMARKS?: string | null;
   PRODUCT_LINE_COUNT?: number;
   LINK_ID?: number | null;
   USER?: string;
@@ -257,6 +289,37 @@ export const updateTruckServiceJobCardDtl = createAsyncThunk(
       return await response.json();
     } catch (error: any) {
       return rejectWithValue(error.message || "Failed to update product change");
+    }
+  }
+);
+
+export const updateTruckServiceJobCardDtlSerial = createAsyncThunk(
+  "truckService/updateDtlSerial",
+  async (
+    item: {
+      id: number | string;
+      OLD_SERIAL_NO?: string | null;
+      NEW_SERIAL_NO?: string | null;
+    },
+    { rejectWithValue }
+  ) => {
+    try {
+      const id = item.id;
+      if (!id) return rejectWithValue("Missing product change id");
+      const response = await fetch(`${API_URL}/truck-service/dtl/${id}/serials`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          OLD_SERIAL_NO: item.OLD_SERIAL_NO ?? null,
+          NEW_SERIAL_NO: item.NEW_SERIAL_NO ?? null,
+        }),
+      });
+      if (!response.ok) {
+        return rejectWithValue(await readError(response, "Failed to save serial numbers"));
+      }
+      return await response.json();
+    } catch (error: any) {
+      return rejectWithValue(error.message || "Failed to save serial numbers");
     }
   }
 );

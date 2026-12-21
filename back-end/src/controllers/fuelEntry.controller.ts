@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import { identityFrom } from "../utils/identity";
+import { fleetScopeEmpId } from "../middlewares/fleetManage.middleware";
 import {
   getAllFuelEntriesService,
   getFuelEntryByIdService,
@@ -68,6 +69,14 @@ const validate = (data: FuelEntryData): string | null => {
     return `Fuel quantity cannot exceed ${MAX_FUEL_LTR} Ltr`;
   }
 
+  const odometer = num(data.ODOMETER);
+  if (odometer === null) {
+    return "Odometer reading is required";
+  }
+  if (odometer < 0) {
+    return "Odometer reading cannot be negative";
+  }
+
   return null;
 };
 
@@ -95,6 +104,7 @@ export const getAllFuelEntries = async (req: Request, res: Response): Promise<vo
   try {
     const items = await getAllFuelEntriesService({
       status: req.query.status as string | undefined,
+      empId: fleetScopeEmpId(req),
     });
     res.json({ success: true, count: items.length, data: items });
   } catch (error: any) {
@@ -112,7 +122,7 @@ export const getFuelEntryById = async (req: Request, res: Response): Promise<voi
   }
 
   try {
-    const item = await getFuelEntryByIdService(id);
+    const item = await getFuelEntryByIdService(id, fleetScopeEmpId(req));
     if (!item) {
       res.status(404).json({ success: false, message: "Fuel entry not found" });
       return;
